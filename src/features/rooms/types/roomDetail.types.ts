@@ -43,6 +43,10 @@ export interface Note {
   createdAt: string;
   /** The author: they may delete it, as may rooms.notes.manage. */
   createdById?: string | null;
+  /** Photos filed with it (a cleaning report's) — tap to view. */
+  photos?: string[];
+  /** A photo-only cleaning report shown among the notes: not a note, so not deletable. */
+  fromReport?: boolean;
 }
 
 export interface Task {

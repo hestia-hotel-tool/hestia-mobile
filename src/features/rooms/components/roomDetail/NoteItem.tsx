@@ -1,10 +1,11 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, LayoutChangeEvent, Pressable } from 'react-native';
 // expo-image: cached in memory and on disk, unlike react-native's Image.
 import { Image } from 'expo-image';
 import { scaleX, NOTES_SECTION } from '../../constants/roomDetailStyles';
 import type { Note } from '../../types/roomDetail.types';
 import { ItemMoreButton, openDeleteMenu } from './ItemDeleteMenu';
+import { PhotoViewer } from '@/components/media/PhotoViewer';
 
 interface NoteItemProps {
   note: Note;
@@ -34,6 +35,11 @@ export default function NoteItem({ note, onHeightMeasured, onDelete }: NoteItemP
     .map((p) => p[0]?.toUpperCase())
     .join('') || '?';
 
+  const photos = note.photos ?? [];
+  /** The photo the viewer opened on, or null while it is closed. */
+  const [viewerAt, setViewerAt] = useState<number | null>(null);
+  const shown = photos.slice(0, 3);
+
   const menu = onDelete ? () => openDeleteMenu({ what: 'note', preview: note.text, onDelete: () => onDelete(note) }) : undefined;
 
   return (
@@ -42,6 +48,29 @@ export default function NoteItem({ note, onHeightMeasured, onDelete }: NoteItemP
         <Text style={[styles.noteText, styles.textFlex]}>{note.text}</Text>
         {menu ? <ItemMoreButton onPress={menu} label="Note options" /> : null}
       </View>
+      {/* The photos filed with it (a cleaning report's): tap to see them full screen. */}
+      {shown.length > 0 ? (
+        <View style={styles.photoRow}>
+          {shown.map((uri, i) => (
+            <Pressable
+              key={`${i}-${uri}`}
+              onPress={() => setViewerAt(i)}
+              accessibilityRole="imagebutton"
+              accessibilityLabel={photos.length > 1 ? `Photo ${i + 1} of ${photos.length}` : 'Photo'}
+            >
+              <Image source={{ uri }} style={styles.photo} contentFit="cover" cachePolicy="memory-disk" />
+              {i === shown.length - 1 && photos.length > shown.length ? (
+                <View style={styles.photoMore}>
+                  <Text style={styles.photoMoreText}>{`+${photos.length - shown.length}`}</Text>
+                </View>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {viewerAt !== null ? (
+        <PhotoViewer photos={photos} startIndex={viewerAt} visible onClose={() => setViewerAt(null)} />
+      ) : null}
       <View style={styles.footerRow}>
         {hasAvatar ? (
           <Image
@@ -73,6 +102,21 @@ const PROFILE_SIZE_PX = 25;
 const PROFILE_MARGIN_RIGHT_PX = 8;
 
 const styles = StyleSheet.create({
+  photoRow: { flexDirection: 'row', gap: 8 * scaleX, marginTop: 8 * scaleX, marginBottom: 2 * scaleX },
+  photo: { width: 56 * scaleX, height: 56 * scaleX, borderRadius: 6 * scaleX, backgroundColor: '#eef2f7' },
+  photoMore: {
+    position: 'absolute',
+    right: 4 * scaleX,
+    bottom: 4 * scaleX,
+    minWidth: 22 * scaleX,
+    height: 22 * scaleX,
+    borderRadius: 11 * scaleX,
+    paddingHorizontal: 4 * scaleX,
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoMoreText: { fontSize: 11 * scaleX, fontWeight: '700', color: '#1e1e1e' },
   textRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 * scaleX },
   textFlex: { flex: 1 },
   wrap: {

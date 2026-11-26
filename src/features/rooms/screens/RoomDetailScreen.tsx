@@ -47,7 +47,7 @@ import { useSendBackSheet } from '../components/SendBackSheet';
 import { OVERRIDE_REASONS, workStatusAfter } from '../utils/roomStatusMachine';
 import { PERMISSIONS } from '@/domain/rbac';
 import { useMessageModal } from '@/contexts/MessageModalContext';
-import { getRoomNotes, addRoomNote, deleteRoomNote, getRoomDetailsById, fullRoomDetailsToRoomCardData, type FullRoomDetails, type RoomStateUpdate, assignRoomToStaff } from '../services/rooms';
+import { getRoomNotes, attachReportPhotos, addRoomNote, deleteRoomNote, getRoomDetailsById, fullRoomDetailsToRoomCardData, type FullRoomDetails, type RoomStateUpdate, assignRoomToStaff } from '../services/rooms';
 import { addRoomTask, deleteRoomTask, fetchRoomTasks } from '../services/roomTasks';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { formatDueTime } from '@/utils/formatting';
@@ -266,15 +266,18 @@ export default function RoomDetailScreen() {
         setFetchedRoomType(
           mapFrontOfficeToRoomType(rawFrontOffice, full.reservations.length)
         );
-        setFetchedNotes(
-          full.notes.map((n) => ({
-            id: n.id,
-            text: n.text,
-            staff: { name: n.staff.name, avatar: n.staff.avatar_url ?? undefined },
-            createdAt: n.created_at,
-            createdById: n.created_by_id,
-          }))
-        );
+        const baseNotes: Note[] = full.notes.map((n) => ({
+          id: n.id,
+          text: n.text,
+          staff: { name: n.staff.name, avatar: n.staff.avatar_url ?? undefined },
+          createdAt: n.created_at,
+          createdById: n.created_by_id,
+        }));
+        setFetchedNotes(baseNotes);
+        // A cleaning report's note carries the report's photos (tap to view).
+        void attachReportPhotos(roomId, baseNotes).then((withPhotos) => {
+          if (!cancelled) setFetchedNotes(withPhotos);
+        });
         // The reader's layer: the room attendant, or the technician.
         const held = full.assignedStaff.find((a) => a.department === assignment.key);
         if (held) {

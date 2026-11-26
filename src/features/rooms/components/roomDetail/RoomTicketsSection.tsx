@@ -7,6 +7,7 @@ import { colors, typography } from '@/theme';
 import { Icon } from '@/components/Icon';
 import { scaleX } from '../../constants/roomDetailStyles';
 import TicketCard from '@features/tickets/components/TicketCard';
+import { useTicketAssignee } from '@features/tickets/hooks/useTicketAssignee';
 import CreateTicketButton from '@features/tickets/components/CreateTicketButton';
 import { getTicketsForRoom } from '@features/tickets/services/tickets';
 import type { TicketData } from '@features/tickets/types/tickets.types';
@@ -56,6 +57,9 @@ export default function RoomTicketsSection({ roomNumber, departmentName, roomId 
       setLoading(false);
     }
   }, [roomId]);
+
+  /* The person pill, as on the Tickets list: assign, reassign, unassign. */
+  const { onAssigneePressFor, modal: assigneeModal } = useTicketAssignee(loadTickets);
 
   // On open, and again on return from a ticket or the form.
   useFocusEffect(
@@ -199,11 +203,14 @@ export default function RoomTicketsSection({ roomNumber, departmentName, roomId 
                 key={ticket.id}
                 ticket={ticket}
                 onPress={() => router.push({ pathname: '/ticket/[id]', params: { id: ticket.id } })}
+                onAssigneePress={onAssigneePressFor(ticket)}
               />
             ))}
           </View>
         )}
       </ScrollView>
+
+      {assigneeModal}
 
       {/* 710:138 — the AI "Create Ticket" pill, bottom right (26 in). */}
       <View style={[styles.createButton, { bottom: (24 + insets.bottom) * scaleX }]}>

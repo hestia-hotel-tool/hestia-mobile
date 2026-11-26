@@ -33,11 +33,10 @@ import {
   scaleX,
 } from '../constants/ticketsStyles';
 import { dashboardService } from '@features/rooms/services/dashboard';
-import { updateTicketStatus, updateTicketDueAt, updateTicketPriority, updateTicketAssignee } from '../services/tickets';
-import TicketStaffSelectorModal from '../components/TicketStaffSelectorModal';
+import { updateTicketStatus, updateTicketDueAt, updateTicketPriority } from '../services/tickets';
+import { useTicketAssignee } from '../hooks/useTicketAssignee';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { useUser } from '@features/account/hooks/useUser';
-import type { User } from '@/types';
 import { typography } from '@/theme';
 import {
   markAllTicketTagNotificationsRead,
@@ -50,7 +49,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAssistantScreen, type ScreenFact } from '@features/ai-agent/screenContext';
 import { useTicketAccess } from '../hooks/useTicketAccess';
 import { usePermissions, useTabBack } from '@/domain/rbac';
-import { fetchAssignableTicketStaff } from '../services/ticketAccess';
 import { departmentIconName, sortDepartmentsByDisplayOrder } from '@/lib/departments';
 import { ActiveFiltersBar } from '@/components/filters/ActiveFiltersBar';
 import { FilterModalOverlay, RoomsFilterSheet } from '@/components/filters';
@@ -101,7 +99,7 @@ export default function TicketsScreen() {
   const insets = useSafeAreaInsets();
   const toast = useToast();
   // Resolve: the ticket's department. Reassign: its leads. (migration 20261026090000)
-  const { canResolve, canReassign } = useTicketAccess();
+  const { canResolve } = useTicketAccess();
   const { departmentTicketsOnly, departmentId, inLaundry } = usePermissions();
   /** Header, tab row and scroll content all hang off absolute tops, so they move together. */
   const topShift = getTicketsTopShift(insets.top, scaleX);
@@ -143,9 +141,6 @@ export default function TicketsScreen() {
   const [dueDay, setDueDay] = useState('');
   const [dueMonth, setDueMonth] = useState('');
   const [statusAnchor, setStatusAnchor] = useState<TicketStatusAnchorLayout | null>(null);
-  const [assigneeModalTicket, setAssigneeModalTicket] = useState<TicketData | null>(null);
-  const [departmentStaff, setDepartmentStaff] = useState<User[]>([]);
-  const [assigneeStaffLoading, setAssigneeStaffLoading] = useState(false);
 
   const dueYearDisplay = React.useMemo(() => new Date().getFullYear(), []);
 
@@ -192,6 +187,8 @@ export default function TicketsScreen() {
       if (!silent) setLoading(false);
     }
   }, []);
+  /* The person pill, as on Rooms: assign, reassign, unassign. */
+  const { onAssigneePressFor, modal: assigneeModal } = useTicketAssignee(() => loadTickets(selectedTab, { silent: true }));
 
   useEffect(() => {
     // The tab asked for on arrival (e.g. after creating a ticket), as the focus load does.
@@ -266,49 +263,6 @@ export default function TicketsScreen() {
 
   const handleTicketPress = (ticket: TicketData) => {
     router.push({ pathname: '/ticket/[id]', params: { id: ticket.id } });
-  };
-
-  const handleAssigneePress = (ticket: TicketData) => {
-    if (!ticket.departmentId) return;
-    setAssigneeModalTicket(ticket);
-  };
-
-  // The picker's staff: the ticket's department, the target shift only (client
-  // RBAC update) — reloaded when the AM / PM tab changes.
-  // On shift right now and signed in to the app (migration 20261026200000).
-  const assigneeDept = assigneeModalTicket?.departmentId ?? null;
-  useEffect(() => {
-    if (!assigneeDept) return;
-    let cancelled = false;
-    setAssigneeStaffLoading(true);
-    fetchAssignableTicketStaff(assigneeDept)
-      .then((staff) => {
-        if (!cancelled) setDepartmentStaff(staff);
-      })
-      .catch((e) => {
-        console.warn('[TicketsScreen] Failed to load staff for department', assigneeDept, e);
-        if (!cancelled) setDepartmentStaff([]);
-      })
-      .finally(() => {
-        if (!cancelled) setAssigneeStaffLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [assigneeDept]);
-
-  const handleAssigneeSelect = async (staffIds: string[]) => {
-    const ticket = assigneeModalTicket;
-    if (!ticket) return;
-    const assignedToId = staffIds.length > 0 ? staffIds[0] : null;
-    try {
-      await updateTicketAssignee(ticket.id, assignedToId);
-      await loadTickets(selectedTab, { silent: true });
-    } catch (e) {
-      console.warn('[TicketsScreen] Failed to assign ticket', e);
-      const message = (e as { message?: string } | null)?.message;
-      toast.show(message || 'The ticket could not be reassigned.', { type: 'error', title: 'Not reassigned' });
-    }
   };
 
   const handleStatusPress = (ticket: TicketData, anchor?: TicketStatusAnchorLayout) => {
@@ -705,7 +659,7 @@ export default function TicketsScreen() {
                       { type: 'info', title: 'Status locked' }
                     )
               }
-              onAssigneePress={canReassign(ticket) ? () => handleAssigneePress(ticket) : undefined}
+              onAssigneePress={onAssigneePressFor(ticket)}
             />
             </View>
             );
@@ -895,17 +849,8 @@ export default function TicketsScreen() {
         )}
       </StatusPopover>
 
-      <TicketStaffSelectorModal
-        visible={!!assigneeModalTicket}
-        onClose={() => setAssigneeModalTicket(null)}
-        onSelect={handleAssigneeSelect}
-        staff={departmentStaff}
-        selectedStaffIds={assigneeModalTicket?.assignedToId ? [assigneeModalTicket.assignedToId] : []}
-        departmentName={assigneeModalTicket?.category ?? ''}
-        loading={assigneeStaffLoading}
-        assignableOnly
-      />
-
+      {/* The person pill's picker (Reassign / Unassign), shared with Room Detail. */}
+      {assigneeModal}
       <FilterModalOverlay
         visible={filterOpen}
         onClose={() => setFilterOpen(false)}

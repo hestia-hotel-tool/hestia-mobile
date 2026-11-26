@@ -914,6 +914,78 @@ export interface RoomNote {
   createdAt: string;
   /** The author: they may delete it, as may rooms.notes.manage. */
   createdById?: string | null;
+  /** Photos filed with it — a cleaning report's, when the note is that report's text. */
+  photos?: string[];
+  /** A photo-only cleaning report shown among the notes: not a note, so not deletable. */
+  fromReport?: boolean;
+}
+
+/**
+ * Give each note the photos of the cleaning report it came from, and list the
+ * reports filed with photos only.
+ *
+ * Filing a report (submitCleaningReport) saves the photos on the report and
+ * copies its text to a room note a moment later, so the note showed the words
+ * and lost the photos (client, 2026-11-26: "I see the 1 — Mei's photo — but I
+ * can't open it"). A note is a report's when it has the same author and text
+ * and was written within a few minutes of it. A report with photos and no
+ * text never made a note; it is added as its own entry ("Cleaning report" /
+ * "Inspection report"), newest first with the notes, and is not deletable.
+ */
+export async function attachReportPhotos<
+  T extends { id: string; text: string; staff: { name: string; avatar?: unknown }; createdAt: string; createdById?: string | null; photos?: string[]; fromReport?: boolean },
+>(roomId: string, notes: T[]): Promise<T[]> {
+  if (!isValidUUID(roomId)) return notes;
+  const { data, error } = await supabase
+    .from('room_cleaning_reports' as never)
+    .select('id, kind, user_id, note, photo_urls, created_at, users:users!room_cleaning_reports_user_id_fkey(full_name, avatar_url)')
+    .eq('room_id', roomId)
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error || !data) return notes;
+  type ReportRow = {
+    id: string;
+    kind: string | null;
+    user_id: string | null;
+    note: string | null;
+    photo_urls: string[] | null;
+    created_at: string;
+    users: { full_name: string | null; avatar_url: string | null } | null;
+  };
+  const withPhotos = (data as unknown as ReportRow[]).filter((r) => (r.photo_urls?.length ?? 0) > 0);
+  if (withPhotos.length === 0) return notes;
+
+  const WINDOW_MS = 3 * 60 * 1000;
+  const withText = withPhotos.filter((r) => r.note?.trim());
+  const merged = notes.map((note) => {
+    const at = new Date(note.createdAt).getTime();
+    const report = withText.find(
+      (r) =>
+        r.user_id === note.createdById &&
+        (r.note ?? '').trim() === note.text.trim() &&
+        Math.abs(new Date(r.created_at).getTime() - at) <= WINDOW_MS
+    );
+    return report ? { ...note, photos: report.photo_urls ?? [] } : note;
+  });
+
+  const photoOnly = withPhotos
+    .filter((r) => !r.note?.trim())
+    .map(
+      (r) =>
+        ({
+          id: `report-${r.id}`,
+          text: r.kind === 'inspection' ? 'Inspection report' : 'Cleaning report',
+          staff: { name: r.users?.full_name ?? 'Staff', avatar: r.users?.avatar_url ?? undefined },
+          createdAt: r.created_at,
+          createdById: r.user_id,
+          photos: r.photo_urls ?? [],
+          fromReport: true,
+        }) as unknown as T
+    );
+  if (photoOnly.length === 0) return merged;
+  return [...merged, ...photoOnly].sort(
+    (x, y) => new Date(y.createdAt).getTime() - new Date(x.createdAt).getTime()
+  );
 }
 
 /**
@@ -932,16 +1004,19 @@ export async function getRoomNotes(roomId: string): Promise<RoomNote[]> {
   if (error) return [];
 
   const rows = (data ?? []) as RoomNoteRow[];
-  return rows.map((row) => ({
-    id: row.id,
-    text: row.text,
-    staff: {
-      name: row.users?.full_name ?? 'Staff',
-      avatar: row.users?.avatar_url ?? undefined,
-    },
-    createdAt: row.created_at,
-    createdById: row.created_by_id,
-  }));
+  return attachReportPhotos(
+    roomId,
+    rows.map((row) => ({
+      id: row.id,
+      text: row.text,
+      staff: {
+        name: row.users?.full_name ?? 'Staff',
+        avatar: row.users?.avatar_url ?? undefined,
+      },
+      createdAt: row.created_at,
+      createdById: row.created_by_id,
+    }))
+  );
 }
 
 /**
