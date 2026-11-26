@@ -224,6 +224,8 @@ export interface RoomDetailScreenProps {
   
   // Optional: Initial tab to display
   initialTab?: DetailTab;
+  /** Bumped to switch to `initialTab` again on an open screen (returning from the ticket form). */
+  tabRequest?: number;
   
   // Optional: Department name for ticket creation
   departmentName?: string;

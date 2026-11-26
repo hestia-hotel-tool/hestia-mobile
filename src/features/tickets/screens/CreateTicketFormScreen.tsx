@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Dimensions, Platform } from 'react-native';
 import { SafeKeyboardAvoidingView as KeyboardAvoidingView } from '@/components/ui/SafeKeyboardAvoidingView';
 import { useNavigation, useRoute, useRouter , NativeStackNavigationProp } from 'expo-router';
@@ -64,6 +64,7 @@ export default function CreateTicketFormScreen() {
         : 'Select a room'
   );
   const [activeTab, setActiveTab] = useState<'Overview' | 'Tickets' | 'Checklist' | 'History'>('Tickets');
+  const tabRequestRef = useRef(0);
 
   // Keep local selection in sync with navigation params (e.g. coming back from SelectTicketLocation)
   useEffect(() => {
@@ -134,6 +135,25 @@ export default function CreateTicketFormScreen() {
     return (isPublicArea ? (['Tickets', 'History'] as const) : (['Overview', 'Tickets', 'Checklist', 'History'] as const));
   }, [isPublicArea]);
 
+  /*
+   * The form is the Tickets tab: Overview, Checklist and History belong to the
+   * room's own screen, so they go there (client, 2026-11-26: they "still open
+   * the same ticket screen"). Back to the Room Detail beneath when there is
+   * one (navigate + merge pops to it), or open it.
+   */
+  const handleTabPress = (tab: (typeof tabs)[number]) => {
+    // Each request differs, so Room Detail follows a repeat of the same tab.
+    if (tab === 'Tickets' || isPublicArea || !selectedRoomId) {
+      setActiveTab(tab);
+      return;
+    }
+    navigation.navigate({
+      name: 'room/[roomId]',
+      params: { roomId: selectedRoomId, initialTab: tab, tabRequest: ++tabRequestRef.current },
+      merge: true,
+    } as never);
+  };
+
   const handleChangeLocation = () => {
     navigation.navigate('select-ticket-location/index', { departmentName: paramDepartmentName } as any);
   };
@@ -198,7 +218,7 @@ export default function CreateTicketFormScreen() {
           <TouchableOpacity
             key={tab}
             style={styles.tab}
-            onPress={() => setActiveTab(tab)}
+            onPress={() => handleTabPress(tab)}
             activeOpacity={0.7}
           >
             <Text style={[styles.tabText, activeTab === tab && styles.tabTextActive]}>{tab}</Text>

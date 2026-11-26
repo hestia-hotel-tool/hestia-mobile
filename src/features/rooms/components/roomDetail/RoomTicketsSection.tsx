@@ -1,17 +1,18 @@
 import React from 'react';
-import { ScrollView, StyleSheet, View, Text, ActivityIndicator, TouchableOpacity, Platform } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View, Text, ActivityIndicator, TouchableOpacity, Platform } from 'react-native';
 import { router, useFocusEffect, useNavigation, NativeStackNavigationProp } from 'expo-router';
 import type { RootStackParamList } from '@/types/navigation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, typography } from '@/theme';
-import { Icon } from '@/components/Icon';
 import { scaleX } from '../../constants/roomDetailStyles';
 import TicketCard from '@features/tickets/components/TicketCard';
+import TicketDraftCard from '@features/tickets/components/TicketDraftCard';
+import { useTicketDrafts, type TicketDraft } from '@features/tickets/store/ticketDrafts';
+import { useAuth } from '@features/auth/hooks/useAuth';
 import { useTicketAssignee } from '@features/tickets/hooks/useTicketAssignee';
 import CreateTicketButton from '@features/tickets/components/CreateTicketButton';
 import { getTicketsForRoom } from '@features/tickets/services/tickets';
 import type { TicketData } from '@features/tickets/types/tickets.types';
-import { getDepartments, sortDepartmentsByDisplayOrder } from '@/lib/departments';
 
 interface RoomTicketsSectionProps {
   roomNumber: string;
@@ -20,7 +21,7 @@ interface RoomTicketsSectionProps {
   onSubmit?: (ticketData: any) => void;
 }
 
-type StatusFilter = 'all' | 'open' | 'closed';
+type StatusFilter = 'all' | 'open' | 'closed' | 'drafts';
 
 const STATUS_CHIPS: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -31,7 +32,8 @@ const STATUS_CHIPS: { key: StatusFilter; label: string }[] = [
 /**
  * Room Detail → Tickets — Figma 285:4037.
  *
- * Chips (All / Open / Closed / Department ▾), then every ticket on the room as
+ * Chips (All / Open / Closed / Drafts (n) — Drafts replaced the Department
+ * filter, client 2026-11-26), then every ticket on the room as
  * a card, newest first; "Create Ticket" (bottom right) opens the ticket form
  * with this room already chosen, and comes back here after submitting.
  */
@@ -41,9 +43,17 @@ export default function RoomTicketsSection({ roomNumber, departmentName, roomId 
   const [tickets, setTickets] = React.useState<TicketData[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>('all');
-  const [deptFilter, setDeptFilter] = React.useState<string | null>(null);
-  const [deptMenuOpen, setDeptMenuOpen] = React.useState(false);
-  const [deptNames, setDeptNames] = React.useState<Map<string, string>>(new Map());
+
+  /* This room's unsent tickets, on this device (the Tickets list's Drafts, narrowed to the room). */
+  const { session } = useAuth();
+  const draftsUserId = session?.user?.id;
+  const allDrafts = useTicketDrafts((st) => st.drafts);
+  const loadDrafts = useTicketDrafts((st) => st.load);
+  const removeDraft = useTicketDrafts((st) => st.remove);
+  React.useEffect(() => {
+    void loadDrafts(draftsUserId);
+  }, [loadDrafts, draftsUserId]);
+  const drafts = React.useMemo(() => allDrafts.filter((d) => !!roomId && d.roomId === roomId), [allDrafts, roomId]);
 
   const loadTickets = React.useCallback(async () => {
     if (!roomId) {
@@ -68,40 +78,33 @@ export default function RoomTicketsSection({ roomNumber, departmentName, roomId 
     }, [loadTickets])
   );
 
-  // Department id → name, for the Department chip.
-  React.useEffect(() => {
-    let cancelled = false;
-    getDepartments()
-      .then((res) => {
-        if (cancelled) return;
-        const map = new Map<string, string>();
-        for (const d of sortDepartmentsByDisplayOrder(res.data ?? [])) {
-          if (d?.id && d?.name) map.set(String(d.id), String(d.name).trim());
-        }
-        setDeptNames(map);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  /** Only the departments this room has tickets for, in display order. */
-  const roomDepartments = React.useMemo(() => {
-    const ids = new Set(tickets.map((t) => t.departmentId).filter(Boolean) as string[]);
-    return Array.from(deptNames.entries()).filter(([id]) => ids.has(id));
-  }, [tickets, deptNames]);
-
   const visible = React.useMemo(
     () =>
       tickets.filter((t) => {
         if (statusFilter === 'open' && t.status === 'done') return false;
         if (statusFilter === 'closed' && t.status !== 'done') return false;
-        if (deptFilter && t.departmentId !== deptFilter) return false;
         return true;
       }),
-    [tickets, statusFilter, deptFilter]
+    [tickets, statusFilter]
   );
+
+  const openDraft = (draft: TicketDraft) => {
+    navigation.navigate('create-ticket-form/index', {
+      roomId: draft.roomId,
+      roomNumber: draft.roomNumber,
+      isPublicArea: draft.isPublicArea,
+      publicAreaName: draft.publicAreaName,
+      draftId: draft.id,
+      returnToRoom: true,
+    });
+  };
+
+  const discardDraft = (draft: TicketDraft) => {
+    Alert.alert('Discard draft?', draft.title.trim() ? `“${draft.title.trim()}” will be deleted.` : 'This draft will be deleted.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => removeDraft(draft.id) },
+    ]);
+  };
 
   const openCreateTicket = () => {
     navigation.navigate('create-ticket-form/index', {
@@ -113,7 +116,6 @@ export default function RoomTicketsSection({ roomNumber, departmentName, roomId 
     });
   };
 
-  const deptLabel = deptFilter ? (deptNames.get(deptFilter) ?? 'Department') : 'Department';
   const emptyText =
     statusFilter === 'closed'
       ? 'No closed tickets for this room.'
@@ -145,50 +147,34 @@ export default function RoomTicketsSection({ roomNumber, departmentName, roomId 
               </TouchableOpacity>
             );
           })}
+          {/* Drafts (n): this room's unsent tickets. */}
           <TouchableOpacity
-            style={[styles.chip, styles.deptChip, deptFilter != null && styles.chipActive]}
-            onPress={() => setDeptMenuOpen((open) => !open)}
+            style={[styles.chip, statusFilter === 'drafts' && styles.chipActive]}
+            onPress={() => setStatusFilter('drafts')}
             activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={`Department filter: ${deptFilter ? deptLabel : 'all'}`}
-            accessibilityState={{ expanded: deptMenuOpen }}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: statusFilter === 'drafts' }}
+            accessibilityLabel={`Drafts, ${drafts.length}`}
           >
-            <Text style={[styles.chipText, deptFilter != null && styles.chipTextActive]} numberOfLines={1}>
-              {deptLabel}
+            <Text style={[styles.chipText, statusFilter === 'drafts' && styles.chipTextActive]}>
+              Drafts <Text style={styles.chipCount}>{`(${drafts.length})`}</Text>
             </Text>
-            <View style={deptMenuOpen ? styles.chevronOpen : undefined}>
-              <Icon
-                name="action-chevron-down-wide"
-                width={14 * scaleX}
-                height={6.6 * scaleX}
-                color={deptFilter != null ? '#ffffff' : '#5a759d'}
-              />
-            </View>
           </TouchableOpacity>
         </View>
 
-        {deptMenuOpen ? (
-          <View style={styles.deptMenu}>
-            {[[null, 'All departments'] as const, ...roomDepartments].map(([id, name]) => (
-              <TouchableOpacity
-                key={id ?? 'all'}
-                style={styles.deptMenuRow}
-                onPress={() => {
-                  setDeptFilter(id);
-                  setDeptMenuOpen(false);
-                }}
-                activeOpacity={0.7}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: deptFilter === id }}
-              >
-                <Text style={[styles.deptMenuText, deptFilter === id && styles.deptMenuTextActive]}>{name}</Text>
-                {deptFilter === id ? <Icon name="action-check" width={14 * scaleX} height={12 * scaleX} color="#5a759d" /> : null}
-              </TouchableOpacity>
-            ))}
-          </View>
-        ) : null}
-
-        {loading && tickets.length === 0 ? (
+        {statusFilter === 'drafts' ? (
+          drafts.length === 0 ? (
+            <View style={styles.empty}>
+              <Text style={styles.emptyText}>No drafts for this room.</Text>
+            </View>
+          ) : (
+            <View style={styles.list}>
+              {drafts.map((draft) => (
+                <TicketDraftCard key={draft.id} draft={draft} onPress={() => openDraft(draft)} onDiscard={() => discardDraft(draft)} />
+              ))}
+            </View>
+          )
+        ) : loading && tickets.length === 0 ? (
           <View style={styles.empty}>
             <ActivityIndicator size="small" color={colors.primary.main} />
           </View>
@@ -255,11 +241,6 @@ const styles = StyleSheet.create({
     height: 46 * scaleX,
     backgroundColor: '#5a759d',
   },
-  deptChip: {
-    flexShrink: 1,
-    flexDirection: 'row',
-    gap: 10 * scaleX,
-  },
   chipText: {
     fontSize: 14 * scaleX,
     fontFamily: typography.fontFamily.primary,
@@ -272,37 +253,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#ffffff',
   },
-  chevronOpen: {
-    transform: [{ rotate: '180deg' }],
-  },
-  deptMenu: {
-    marginTop: 10 * scaleX,
-    marginHorizontal: 16 * scaleX,
-    borderRadius: 12 * scaleX,
-    borderWidth: 1,
-    borderColor: '#e3e3e3',
-    backgroundColor: '#ffffff',
-    overflow: 'hidden',
-  },
-  deptMenuRow: {
-    height: 46 * scaleX,
-    paddingHorizontal: 18 * scaleX,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e3e3e3',
-  },
-  deptMenuText: {
-    fontSize: 14 * scaleX,
-    fontFamily: typography.fontFamily.primary,
-    fontWeight: '300',
-    color: '#000000',
-    ...androidText,
-  },
-  deptMenuTextActive: {
+  /* "(2)" in Drafts — bold, as on the Tickets list. */
+  chipCount: {
     fontWeight: '700',
-    color: '#5a759d',
   },
   /* Cards 409 wide (x=10), 20 under the chips. */
   list: {

@@ -9,6 +9,8 @@ export type RootStackParamList = {
     roomType?: RoomType;
     roomId?: string;
     initialTab?: 'Overview' | 'Tickets' | 'Checklist' | 'History';
+    /** Changes when another screen sends the reader back to a tab (see CreateTicketFormScreen). */
+    tabRequest?: number;
     departmentName?: string;
   };
   'assign-rooms/index': { staffId: string; staffName: string; shift: 'AM' | 'PM' };

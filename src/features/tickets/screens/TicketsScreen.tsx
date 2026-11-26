@@ -896,7 +896,7 @@ export default function TicketsScreen() {
       />
 
       {/* Chips — Figma 4702:2175: 16 in, 12 apart; the filter glyph at the end. */}
-      <View ref={chipsRowRef} collapsable={false} style={[styles.chipsRow, { top: 157 * scaleX + topShift }]}>
+      <View ref={chipsRowRef} collapsable={false} style={[styles.chipsRow, { top: TICKETS_HEADER_HEIGHT * scaleX + topShift }]}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -963,12 +963,18 @@ const styles = StyleSheet.create({
     backgroundColor: TICKETS_COLORS.background,
   },
   /* 4702:2175 — chips at y=157, 16 in; the filter glyph 26 wide at x=387. */
+  /*
+   * The chips sit 24 under the header (157 vs 133). The row starts at the
+   * header's edge and pads that 24, so its white covers the gap — scrolled
+   * cards no longer show between the blue and the chips (client, 2026-11-26).
+   */
   chipsRow: {
     position: 'absolute',
-    top: 157 * scaleX,
+    top: TICKETS_HEADER_HEIGHT * scaleX,
     left: 0,
     right: 0,
-    height: 46 * scaleX,
+    height: (46 + 157 - TICKETS_HEADER_HEIGHT) * scaleX,
+    paddingTop: (157 - TICKETS_HEADER_HEIGHT) * scaleX,
     flexDirection: 'row',
     alignItems: 'center',
     zIndex: 10,

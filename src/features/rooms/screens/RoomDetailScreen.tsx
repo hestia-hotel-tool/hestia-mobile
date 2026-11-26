@@ -97,6 +97,7 @@ export default function RoomDetailScreen() {
     roomType?: RoomType; 
     roomId?: string;
     initialTab?: 'Overview' | 'Tickets' | 'Checklist' | 'History';
+    tabRequest?: number;
     departmentName?: string;
     /** Opened from the Rooms list's status menu: open this sheet on arrival. */
     openActivity?: 'returnLater' | 'refuseService' | 'promisedTime';
@@ -105,6 +106,7 @@ export default function RoomDetailScreen() {
   const initialRoomType = params?.roomType ?? 'ArrivalDeparture';
   const roomId = params?.roomId;
   const initialTab = params?.initialTab;
+  const tabRequest = params?.tabRequest;
   const departmentName = params?.departmentName;
 
   const { updateRoom, runRoomAction, updatingRoomId, data: roomsData } = useRoomsStore(
@@ -1397,6 +1399,7 @@ export default function RoomDetailScreen() {
           ) : undefined
         }
         initialTab={initialTab}
+        tabRequest={tabRequest}
         departmentName={departmentName}
         activity={effectiveActivity}
         showWithLinenBadge={room.frontOfficeStatus === 'Stayover' && showStayoverWithLinenBadge(room)}

@@ -91,12 +91,23 @@ export default function RoomDetailContent({
   activity = { kind: 'none' },
   showWithLinenBadge = false,
   initialTab,
+  tabRequest,
   departmentName,
 }: RoomDetailScreenProps) {
   const config = useMemo(() => getRoomTypeConfig(roomType), [roomType]);
   const cardMinHeight = config.cardHeight * scaleX;
 
   const [activeTab, setActiveTab] = useState<DetailTab>(initialTab || 'Overview');
+  /*
+   * Sent back to a tab (the ticket form's Overview / Checklist / History):
+   * follow it. Compared during render, not in an effect, so it lands in the
+   * same frame.
+   */
+  const [seenTabRequest, setSeenTabRequest] = useState(tabRequest);
+  if (tabRequest !== seenTabRequest) {
+    setSeenTabRequest(tabRequest);
+    if (initialTab) setActiveTab(initialTab);
+  }
   const statusButtonRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
 
   /*
