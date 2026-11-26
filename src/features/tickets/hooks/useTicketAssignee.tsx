@@ -78,11 +78,29 @@ export function useTicketAssignee(onChanged: () => void | Promise<void>) {
     [assign]
   );
 
-  /** The pill's handler for this ticket, or undefined when this person may not change it. */
+  /**
+   * The pill's handler for this ticket. Always set, so a tap on the pill never
+   * falls through to the card (which opens the ticket — client, 2026-11-26):
+   * someone who may not assign it is told who can.
+   */
   const onAssigneePressFor = useCallback(
-    (target: TicketData) => (canReassign(target) ? () => press(target) : undefined),
+    (target: TicketData) => () => {
+      if (canReassign(target)) {
+        press(target);
+        return;
+      }
+      const dept = target.category?.trim();
+      Alert.alert(
+        'You can’t assign this ticket',
+        dept
+          ? `Only the heads of ${dept} or the person who raised it can assign it.`
+          : 'Only the person who raised it or a manager can assign it.'
+      );
+    },
     [canReassign, press]
   );
+  /** May this person assign it — the pill reads "Assign Ticket" rather than "Unassigned". */
+  const canAssign = useCallback((target: TicketData) => canReassign(target), [canReassign]);
 
   const modal = (
     <TicketStaffSelectorModal
@@ -100,5 +118,5 @@ export function useTicketAssignee(onChanged: () => void | Promise<void>) {
     />
   );
 
-  return { onAssigneePressFor, modal };
+  return { onAssigneePressFor, canAssign, modal };
 }

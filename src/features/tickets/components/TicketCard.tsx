@@ -23,6 +23,12 @@ export interface TicketCardProps {
   onStatusPress?: (anchor?: TicketStatusAnchorLayout) => void;
   /** The tagged person was tapped (reassign). Without it they are part of the card. */
   onAssigneePress?: () => void;
+  /**
+   * This person may not assign it: the pill reads "Unassigned" instead of
+   * "Assign Ticket", but still takes the tap (it says who can), so the tap
+   * never opens the ticket instead.
+   */
+  assigneeLocked?: boolean;
 }
 
 const PRIORITY = {
@@ -35,6 +41,8 @@ const PRIORITY = {
 const STATUS: Record<TicketStatus, { label: string; color: string; icon: IconName | null }> = {
   unsolved: { label: 'Unsolved', color: '#f92424', icon: 'action-thumbs-down-line' },
   inProgress: { label: 'In Progress', color: '#f0be1b', icon: 'action-in-progress' },
+  // Grey with the pause mark, as a paused room is drawn.
+  paused: { label: 'Paused', color: '#b0c0c6', icon: 'status-pause-circle' },
   done: { label: 'Solved', color: '#41d541', icon: 'action-thumbs-up-line' },
   ofo: { label: 'OFT', color: '#c6c5c5', icon: null },
 };
@@ -49,7 +57,7 @@ const STATUS: Record<TicketStatus, { label: string; color: string; icon: IconNam
  * footer: who has it (or "Assign Ticket") beside the status pill. The card
  * opens the ticket.
  */
-export default function TicketCard({ ticket, onPress, onStatusPress, onAssigneePress }: TicketCardProps) {
+export default function TicketCard({ ticket, onPress, onStatusPress, onAssigneePress, assigneeLocked = false }: TicketCardProps) {
   /** The photo viewer is open (all the ticket's photos, swipe between them). */
   const [viewerOpen, setViewerOpen] = useState(false);
   const statusRef = useRef<View>(null);
@@ -141,7 +149,7 @@ export default function TicketCard({ ticket, onPress, onStatusPress, onAssigneeP
           onPress={onAssigneePress}
           activeOpacity={0.7}
           accessibilityRole={onAssigneePress ? 'button' : undefined}
-          accessibilityLabel={assignee ? `Assigned to ${assignee.name}` : onAssigneePress ? 'Assign ticket' : 'Not assigned'}
+          accessibilityLabel={assignee ? `Assigned to ${assignee.name}` : onAssigneePress && !assigneeLocked ? 'Assign ticket' : 'Not assigned'}
         >
           {assignee ? (
             <>
@@ -157,7 +165,7 @@ export default function TicketCard({ ticket, onPress, onStatusPress, onAssigneeP
                 ) : null}
               </View>
             </>
-          ) : onAssigneePress ? (
+          ) : onAssigneePress && !assigneeLocked ? (
             <>
               <Icon name="action-assign-rooms" size={19.4 * scaleX} color="#5a759d" />
               <Text style={styles.assignLabel}>Assign Ticket</Text>

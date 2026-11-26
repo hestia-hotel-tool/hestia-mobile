@@ -37,10 +37,11 @@ const C = {
 const STATUS: Record<TicketStatus, { label: string; color: string }> = {
   unsolved: { label: 'Unsolved', color: '#f92424' },
   inProgress: { label: 'In Progress', color: '#e0a800' },
+  paused: { label: 'Paused', color: '#8fa1a8' },
   done: { label: 'Solved', color: '#41d541' },
   ofo: { label: 'Out of Order', color: '#a3a2a2' },
 };
-const STATUS_ORDER: TicketStatus[] = ['unsolved', 'inProgress', 'done', 'ofo'];
+const STATUS_ORDER: TicketStatus[] = ['unsolved', 'inProgress', 'paused', 'done', 'ofo'];
 
 const PRIORITY: Record<NonNullable<TicketDetail['priority']>, { label: string; color: string }> = {
   urgent: { label: 'High priority', color: '#f92424' },
@@ -267,7 +268,8 @@ export default function TicketDetailScreen() {
 
           <Text style={styles.sectionTitle}>Status</Text>
           <View style={styles.segment} accessibilityRole="radiogroup">
-            {STATUS_ORDER.map((key) => {
+            {/* Paused only around In Progress: a ticket is paused from, and resumes to, In Progress. */}
+            {STATUS_ORDER.filter((key) => key !== 'paused' || ticket.status === 'inProgress' || ticket.status === 'paused').map((key) => {
               const s = STATUS[key];
               const selected = ticket.status === key;
               const busy = pendingStatus === key;

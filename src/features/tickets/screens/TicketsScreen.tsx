@@ -188,7 +188,7 @@ export default function TicketsScreen() {
     }
   }, []);
   /* The person pill, as on Rooms: assign, reassign, unassign. */
-  const { onAssigneePressFor, modal: assigneeModal } = useTicketAssignee(() => loadTickets(selectedTab, { silent: true }));
+  const { onAssigneePressFor, canAssign, modal: assigneeModal } = useTicketAssignee(() => loadTickets(selectedTab, { silent: true }));
 
   useEffect(() => {
     // The tab asked for on arrival (e.g. after creating a ticket), as the focus load does.
@@ -468,13 +468,16 @@ export default function TicketsScreen() {
       } else {
         // "Unsolved" from a dashboard counts In Progress too (getTicketCountsForDepartment).
         const matches =
-          ticket.status === statusFilter || (statusFilter === 'unsolved' && ticket.status === 'inProgress');
+          ticket.status === statusFilter ||
+          (statusFilter === 'unsolved' && (ticket.status === 'inProgress' || ticket.status === 'paused'));
         if (!matches) return false;
       }
     }
 
     if (selectedTab === 'open') {
-      return ticket.status === 'unsolved' || ticket.status === 'inProgress' || ticket.status === 'ofo';
+      return (
+        ticket.status === 'unsolved' || ticket.status === 'inProgress' || ticket.status === 'paused' || ticket.status === 'ofo'
+      );
     } else if (selectedTab === 'closed') {
       return ticket.status === 'done';
     } else if (selectedTab === 'drafts') {
@@ -660,6 +663,7 @@ export default function TicketsScreen() {
                     )
               }
               onAssigneePress={onAssigneePressFor(ticket)}
+              assigneeLocked={!canAssign(ticket)}
             />
             </View>
             );
@@ -731,12 +735,17 @@ export default function TicketsScreen() {
                   })
               )}
               {/*
-                Figma 4649:1562: always Priority / Unsolved / Solved / OFO; the
-                state the ticket is in is ringed and inert (user, 2026-11-16 —
-                replaces hiding it, client feedback 2026-10-27). In Progress is
-                no longer offered here.
+                Priority, then the statuses the ticket can move to: Unsolved /
+                In Progress / Solved / OFO without the one it is in (client,
+                2026-11-26: "we need In Progress; the current one should not
+                appear").
               */}
-              {STATUS_MENU_ORDER.map((key) =>
+              {STATUS_MENU_ORDER.filter(
+                (key) =>
+                  key !== statusMenuTicket?.status &&
+                  // Pause only what is in progress; a paused ticket resumes with In Progress.
+                  (key !== 'paused' || statusMenuTicket?.status === 'inProgress')
+              ).map((key) =>
                 renderStatusOption(
                   key,
                   STATUS_MENU_LABEL[key],
@@ -750,7 +759,9 @@ export default function TicketsScreen() {
                         styles.statusCircle,
                         key === 'inProgress'
                           ? styles.statusCircleInProgress
-                          : key === 'done'
+                          : key === 'paused'
+                            ? styles.statusCirclePaused
+                            : key === 'done'
                             ? styles.statusCircleSolved
                             : styles.statusCircleUnsolved,
                       ]}
@@ -759,7 +770,7 @@ export default function TicketsScreen() {
                     </View>
                   ),
                   () => handleStatusSelect(key),
-                  key === statusMenuTicket?.status
+                  false
                 )
               )}
             </View>
@@ -930,15 +941,17 @@ export default function TicketsScreen() {
 }
 
 /** The Change Status row after Priority, in order. */
-const STATUS_MENU_ORDER: TicketStatus[] = ['unsolved', 'done', 'ofo'];
+const STATUS_MENU_ORDER: TicketStatus[] = ['unsolved', 'inProgress', 'paused', 'done', 'ofo'];
 const STATUS_MENU_LABEL: Record<TicketStatus, string> = {
   inProgress: 'In Progress',
+  paused: 'Pause',
   unsolved: 'Unsolved',
   done: 'Solved',
   ofo: 'OFO',
 };
 const STATUS_MENU_ICON: Record<Exclude<TicketStatus, 'ofo'>, IconName> = {
   inProgress: 'action-in-progress',
+  paused: 'status-pause-circle',
   unsolved: 'action-thumbs-down-solid',
   done: 'action-thumbs-up-solid',
 };
@@ -1087,6 +1100,10 @@ const styles = StyleSheet.create({
     borderRadius: 25.5 * scaleX,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  /* Paused: the grey of a paused room. */
+  statusCirclePaused: {
+    backgroundColor: '#b0c0c6',
   },
   statusCirclePriority: {
     backgroundColor: '#ffebeb',

@@ -6,7 +6,8 @@ export type TicketTab = 'all' | 'open' | 'closed' | 'drafts';
  * working on it (client feedback, 2026-10-27) — still open, stored as
  * `in_progress`.
  */
-export type TicketStatus = 'done' | 'unsolved' | 'inProgress' | 'ofo';
+/** `paused`: work stopped on an In Progress ticket, to be resumed (client, 2026-11-26). */
+export type TicketStatus = 'done' | 'unsolved' | 'inProgress' | 'paused' | 'ofo';
 
 export interface TicketData {
   id: string;

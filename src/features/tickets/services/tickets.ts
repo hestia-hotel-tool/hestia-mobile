@@ -188,7 +188,7 @@ function mapRowToTicketData(
 
   /** Relative “mins” line is superseded by calendar due line on the card when `due_at` is set. */
   const dueTimeDisplay =
-    (status === 'unsolved' || status === 'inProgress' || status === 'ofo') && !dueAtIso && Number.isFinite(createdAtMs)
+    (status === 'unsolved' || status === 'inProgress' || status === 'paused' || status === 'ofo') && !dueAtIso && Number.isFinite(createdAtMs)
       ? formatElapsed((nowMs - createdAtMs) / 60000)
       : undefined;
 
@@ -238,6 +238,9 @@ function mapStatus(raw: string | null | undefined): TicketStatus {
   if (value === 'in_progress' || value === 'inprogress') {
     return 'inProgress';
   }
+  if (value === 'paused') {
+    return 'paused';
+  }
   return 'unsolved';
 }
 
@@ -246,6 +249,7 @@ const STATUS_COLUMN: Record<TicketStatus, string> = {
   done: 'done',
   unsolved: 'unsolved',
   inProgress: 'in_progress',
+  paused: 'paused',
   ofo: 'ofo',
 };
 
@@ -288,7 +292,8 @@ export async function getTicketCountsForDepartment(departmentName: string): Prom
     const status = mapStatus(r.status);
     if ((r.priority ?? '').toLowerCase() === 'urgent') counts.priority += 1;
     // In Progress is not solved yet: the dashboards' four circles count it unsolved.
-    if (status === 'unsolved' || status === 'inProgress') counts.unsolved += 1;
+    // In Progress and Paused are not solved yet: they count as unsolved.
+    if (status === 'unsolved' || status === 'inProgress' || status === 'paused') counts.unsolved += 1;
     else if (status === 'done') counts.solved += 1;
     else if (status === 'ofo') counts.outOfOrder += 1;
   }

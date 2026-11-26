@@ -59,7 +59,7 @@ export default function RoomTicketsSection({ roomNumber, departmentName, roomId 
   }, [roomId]);
 
   /* The person pill, as on the Tickets list: assign, reassign, unassign. */
-  const { onAssigneePressFor, modal: assigneeModal } = useTicketAssignee(loadTickets);
+  const { onAssigneePressFor, canAssign, modal: assigneeModal } = useTicketAssignee(loadTickets);
 
   // On open, and again on return from a ticket or the form.
   useFocusEffect(
@@ -204,6 +204,7 @@ export default function RoomTicketsSection({ roomNumber, departmentName, roomId 
                 ticket={ticket}
                 onPress={() => router.push({ pathname: '/ticket/[id]', params: { id: ticket.id } })}
                 onAssigneePress={onAssigneePressFor(ticket)}
+                assigneeLocked={!canAssign(ticket)}
               />
             ))}
           </View>
