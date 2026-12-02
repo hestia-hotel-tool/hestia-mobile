@@ -29,6 +29,7 @@ import { SettingsRow, SettingsSection, SETTINGS_COLORS as C } from '../component
 import { fetchMyAccount, type MyAccount } from '../services/account';
 import { MyShiftCard } from '../components/MyShiftCard';
 import { useAssistantScreen, type ScreenFact } from '@features/ai-agent/screenContext';
+import { canEditVipStandards } from '@features/rooms/services/vipStandards';
 
 /** Each language in its own words, so anyone can find theirs. */
 const LANGUAGE_NAMES: Record<LanguageCode, string> = {
@@ -58,6 +59,8 @@ export default function SettingsScreen() {
   const canManageHotel = can(PERMISSIONS.SETTINGS_MANAGE);
   const canManageCredits = can(PERMISSIONS.ROOMS_CREDITS_MANAGE);
   const canManageStorage = can(PERMISSIONS.LOST_AND_FOUND_MANAGE);
+  /** The hotel's named VIP-standard editors (Stella, Henry) — not a role, so asked of the server. */
+  const [canEditStandards, setCanEditStandards] = useState(false);
   const now = useNow();
 
   const [account, setAccount] = useState<MyAccount | null>(null);
@@ -101,6 +104,7 @@ export default function SettingsScreen() {
   useFocusEffect(
     useCallback(() => {
       void load();
+      void canEditVipStandards().then(setCanEditStandards);
     }, [load])
   );
 
@@ -215,7 +219,7 @@ export default function SettingsScreen() {
           />
         ) : null}
 
-        {canManageStaff || canManageHotel || canManageCredits || canManageStorage ? (
+        {canManageStaff || canManageHotel || canManageCredits || canManageStorage || canEditStandards ? (
           <SettingsSection title="Management">
             {canManageStaff ? (
               <SettingsRow
@@ -239,6 +243,14 @@ export default function SettingsScreen() {
                 label="Lost & Found storage"
                 detail="Where found items are kept"
                 onPress={() => router.push('/settings/storage-locations')}
+              />
+            ) : null}
+            {canEditStandards ? (
+              <SettingsRow
+                icon="images-outline"
+                label="VIP room standards"
+                detail="Photos of how V1–V5 rooms should look"
+                onPress={() => router.push('/settings/vip-standards')}
               />
             ) : null}
             {canManageHotel ? (

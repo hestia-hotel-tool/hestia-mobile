@@ -21,9 +21,8 @@ import { StatusCap, hasStatusCap } from './StatusCap';
 import { roomBadges } from './RoomBadgeTile';
 import { PorterStatusPill, GuestPresence } from './PorterStatusPill';
 import { vipTierFor } from '@/domain/vip';
-import { VipInfoPopover, VIP_ASSISTANT_QUESTION, VIP_POPOVER_SPACE, type VipAnchor } from './VipInfoPopover';
+import { VipInfoPopover, VIP_POPOVER_SPACE, type VipAnchor } from './VipInfoPopover';
 import type { MeasureAnchor, RevealBelow, WindowRect } from '../../hooks/useRevealBelow';
-import { useAIChatOverlay } from '@features/ai-agent';
 import { useVipTiers } from '@/store/vipTiers';
 import type { AssignmentDepartment } from '@/domain/assignments';
 import { DEPARTMENT_STATUS_APPEARANCE } from '../../constants/departmentStatus';
@@ -114,7 +113,6 @@ export function RoomListCard({
     clearAbove: number;
     open: boolean;
   } | null>(null);
-  const assistant = useAIChatOverlay();
 
   // The card itself, measured for the VIP popover's sharp strip; the screen's
   // own `measureRef` (status popover anchoring) still gets the same node.
@@ -277,13 +275,9 @@ export function RoomListCard({
             cropTop={vipCard?.cropTop ?? 0}
             clearAbove={vipCard?.clearAbove ?? 0}
             tier={tier}
-            credits={room.credit}
-            onAskAssistant={() => {
-              // Close first: iOS presents one modal at a time, and SafeModal
-              // holds the assistant until this one has finished hiding.
-              closeVip();
-              assistant.open(VIP_ASSISTANT_QUESTION);
-            }}
+            vipCode={String(guest.vipCode)}
+            guestName={guest.name}
+            roomNumber={room.roomNumber}
           />
         );
       })()}

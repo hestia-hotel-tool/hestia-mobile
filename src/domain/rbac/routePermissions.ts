@@ -60,6 +60,10 @@ export const ROUTE_PERMISSIONS: Record<string, Permission> = {
   'settings/hotel': PERMISSIONS.SETTINGS_MANAGE,
   'settings/credits': PERMISSIONS.ROOMS_CREDITS_MANAGE,
   'settings/storage-locations': PERMISSIONS.LOST_AND_FOUND_MANAGE,
+  // Who may change the photos is a per-hotel list (vip_standards_editor_ids),
+  // not a permission: the row is theirs, the database enforces it, and anyone
+  // else who opens it sees it read-only.
+  'settings/vip-standards': PERMISSIONS.SETTINGS_VIEW,
 
   // Tickets. The detail needs the Tickets tab; the edit sheet tickets.update —
   // the screen and the database narrow it to the ticket's author and managers.

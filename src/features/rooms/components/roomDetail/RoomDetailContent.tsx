@@ -251,6 +251,7 @@ export default function RoomDetailContent({
                           guest={block.guest}
                           category={guestCategoryFromType(block.slot.role)}
                           credits={cleaning?.credit}
+                          roomNumber={roomNumber}
                           revealVip={vipReveal.reveal}
                           endVipReveal={vipReveal.end}
                           specialInstructions={
