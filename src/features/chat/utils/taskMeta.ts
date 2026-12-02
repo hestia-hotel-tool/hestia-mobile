@@ -7,7 +7,7 @@ export type TaskMeta = {
   /** Glyph height inside the 44 disc, in design px. */
   iconSize: number;
   /** Where the task leads, if anywhere. */
-  target: 'room' | 'tickets';
+  target: 'room' | 'tickets' | 'lost_and_found';
   /** The disc's colour — the state's own colour across the app (status pills, header). */
   colour: string;
   /** The glyph's colour; white unless the disc is pale. */
@@ -54,12 +54,16 @@ const META: Record<string, TaskMeta> = {
   room_return_overdue: { label: 'Return later missed', icon: 'action-return-later', iconSize: 20, target: 'room', colour: '#f92424' },
   // Figma 4378:174: a ticket is red.
   ticket_assigned: { label: 'Ticket assigned', icon: 'nav-tickets', iconSize: 20, target: 'tickets', colour: '#f92424' },
+  // Taken off a ticket: the ticket's red, paled — as Room unassigned is the brand blue.
+  ticket_unassigned: { label: 'Ticket unassigned', icon: 'nav-tickets', iconSize: 20, target: 'tickets', colour: '#fee6e6', glyph: '#f92424' },
   ticket_tag: { label: 'Tagged on a ticket', icon: 'nav-tickets', iconSize: 20, target: 'tickets', colour: '#f92424' },
   // Figma 4783:2223: a submitted checklist is the green thumbs-up; a ticket made from it is red.
   checklist_submitted: { label: 'Checklist submitted', icon: 'action-thumbs-up-solid', iconSize: 20, target: 'room', colour: '#41d541' },
   ticket_created: { label: 'Ticket created', icon: 'nav-tickets', iconSize: 20, target: 'tickets', colour: '#f92424' },
   // Green, as a solved ticket's status pill.
   ticket_solved: { label: 'Ticket solved', icon: 'action-thumbs-up-solid', iconSize: 20, target: 'tickets', colour: '#41d541' },
+  // Lost & Found: the Stored yellow, with the basket (client, 2026-12-02).
+  lost_found_registered: { label: 'Item registered', icon: 'nav-lost-found', iconSize: 20, target: 'lost_and_found', colour: '#f0be1b' },
   // Engineering's round, in its own status colours and glyphs (DEPARTMENT_STATUS_APPEARANCE).
   eng_room_started: { label: 'Check started', icon: 'action-time-reset', iconSize: 22, target: 'room', colour: '#F0BE1B' },
   eng_room_paused: { label: 'Check paused', icon: 'status-pause-circle', iconSize: 24, target: 'room', colour: '#b0c0c6' },
@@ -108,6 +112,9 @@ export function taskHeadline(type: string, title: string, body: string): string 
     const verb = said === 'finished checking' ? 'Checked' : said === 'paused the check of' ? 'paused' : 'started checking';
     return `${firstName(round[1])} ${verb} ${room ?? ''}`.trim();
   }
+  // "Mei Lin registered Laptop (FH10150)." → "Mei registered Laptop".
+  const registered = body.match(/^(.+?)\s+registered\s+(.+?)(?:\s+\([^)]*\))?\.(?:\n|$)/);
+  if (type === 'lost_found_registered' && registered) return `${firstName(registered[1])} registered ${registered[2]}`;
   const created = body.match(/^(.+?)\s+created a ticket for Room/i);
   if (type === 'ticket_created' && created) return `${created[1]} Created a ticket Room ${room ?? ''}`.trim();
   switch (type) {
@@ -119,6 +126,8 @@ export function taskHeadline(type: string, title: string, body: string): string 
       return 'Ticket Assigned to you';
     case 'ticket_tag':
       return 'Tagged on a ticket';
+    case 'ticket_unassigned':
+      return title === 'Ticket reassigned' ? 'Ticket Reassigned' : 'Ticket Unassigned';
     default:
       return room && !title.includes(room) ? `${title} · ${room}` : title;
   }

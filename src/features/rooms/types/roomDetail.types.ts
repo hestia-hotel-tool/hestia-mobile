@@ -161,7 +161,8 @@ export interface RoomDetailScreenProps {
   // Callbacks
   onBackPress?: () => void;
   onStatusPress?: () => void;
-  onReassign?: () => void;
+  /** The assignee row's button: with where it is, for the shared assignee menu. */
+  onReassign?: (anchor: import('@/components/assignment/useAssigneeMenu').AnchorRect | null) => void;
   /*
    * Only the "open the modal" callbacks live here. Saving is the host screen's
    * job, since it owns every modal — the matching save callbacks were declared

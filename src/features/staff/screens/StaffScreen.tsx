@@ -14,7 +14,7 @@ import { getDepartments, sortDepartmentsByDisplayOrder, type DepartmentRow } fro
 import type { ReturnToTab } from '@/types/navigation';
 
 import StaffHeader from '../components/StaffHeader';
-import { currentShiftTab } from '../services/staffRoster';
+import { currentShiftTab, ALL_DEPARTMENTS_ID, isCleaningDepartment } from '../services/staffRoster';
 import { DepartmentDropdown } from '@/components/ui/DepartmentDropdown';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import EmptyStaffState, { type StaffEmptyReason } from '../components/EmptyStaffState';
@@ -43,7 +43,7 @@ type StaffScreenNavigationProp = BottomTabNavigationProp<MainTabsParamList, '(st
  * Lower-cased because the `departments` table is free text and has been seeded
  * with several spellings.
  */
-const CLEANING_DEPARTMENTS = new Set(['hsk portier', 'laundry', 'housekeeping', 'hsk']);
+const ALL_DEPARTMENTS = { id: ALL_DEPARTMENTS_ID, name: 'All Departments', icon: 'nav-staff' as const };
 
 /**
  * The Staff roster — Figma 3240:561.
@@ -140,7 +140,10 @@ export default function StaffScreen() {
         if (cancelled) return;
         const sorted = sortDepartmentsByDisplayOrder(res.data ?? []);
         setDepartments(sorted);
-        setActiveDepartmentId((prev) => prev ?? sorted[0]?.id ?? null);
+        // Opens on everyone on shift, whatever their department (client,
+        // 2026-11-28: "regardless of the function (HK/ENG), all staff on shift
+        // should be listed"); one department is a pick away.
+        setActiveDepartmentId((prev) => prev ?? ALL_DEPARTMENTS_ID);
       })
       .catch((e) => {
         if (__DEV__) console.warn('[StaffScreen] Could not load departments', e);
@@ -151,16 +154,18 @@ export default function StaffScreen() {
     };
   }, []);
 
+  /** The dropdown's list: All Departments first, then each department. */
+  const departmentOptions = useMemo(
+    () => (departments && departments.length > 0 ? [ALL_DEPARTMENTS, ...departments] : departments ?? []),
+    [departments],
+  );
   const activeDepartment = useMemo(
-    () => departments?.find((d) => d.id === activeDepartmentId) ?? null,
-    [departments, activeDepartmentId],
+    () => departmentOptions.find((d) => d.id === activeDepartmentId) ?? null,
+    [departmentOptions, activeDepartmentId],
   );
 
-  const statKind: 'cleaning' | 'tickets' = CLEANING_DEPARTMENTS.has(
-    (activeDepartment?.name ?? '').trim().toLowerCase(),
-  )
-    ? 'cleaning'
-    : 'tickets';
+  // On All Departments each person gets rooms or tickets by their own department.
+  const statKind: 'cleaning' | 'tickets' = isCleaningDepartment(activeDepartment?.name) ? 'cleaning' : 'tickets';
 
   const { roster, loading, error, refresh: refreshRoster } = useStaffRoster(
     activeDepartment
@@ -424,7 +429,7 @@ export default function StaffScreen() {
 
         {/* 4761:1970 — 387 wide at x=26.5, 16 under "Departments". */}
         <DepartmentDropdown
-          departments={departments ?? []}
+          departments={departmentOptions}
           activeId={activeDepartmentId}
           onSelect={setActiveDepartmentId}
           style={{ marginTop: s(16), marginHorizontal: s(26.5) }}

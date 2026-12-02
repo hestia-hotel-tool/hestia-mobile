@@ -197,6 +197,10 @@
     {
       "key": "lost_and_found.read_all",
       "description": "See every lost & found item, not only your own from today"
+    },
+    {
+      "key": "lost_and_found.register_others",
+      "description": "Register a lost & found item on someone else's behalf (found by / stored by)"
     }
   ],
   "rights": [
@@ -423,6 +427,12 @@
       "fnb_kitchen",
       "engineering",
       "engineering_lead"
+    ],
+    "lost_and_found.register_others": [
+      "full_access",
+      "ops_senior",
+      "engineering_lead",
+      "technical"
     ]
   },
   "departments": [

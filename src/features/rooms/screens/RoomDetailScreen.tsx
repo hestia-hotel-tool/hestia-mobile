@@ -47,7 +47,8 @@ import { useSendBackSheet } from '../components/SendBackSheet';
 import { OVERRIDE_REASONS, workStatusAfter } from '../utils/roomStatusMachine';
 import { PERMISSIONS } from '@/domain/rbac';
 import { useMessageModal } from '@/contexts/MessageModalContext';
-import { getRoomNotes, attachReportPhotos, addRoomNote, deleteRoomNote, getRoomDetailsById, fullRoomDetailsToRoomCardData, type FullRoomDetails, type RoomStateUpdate, assignRoomToStaff } from '../services/rooms';
+import { getRoomNotes, attachReportPhotos, addRoomNote, deleteRoomNote, getRoomDetailsById, fullRoomDetailsToRoomCardData, type FullRoomDetails, type RoomStateUpdate, assignRoomToStaff, unassignRoomsFromStaff } from '../services/rooms';
+import { useAssigneeMenu, type AnchorRect } from '@/components/assignment/useAssigneeMenu';
 import { addRoomTask, deleteRoomTask, fetchRoomTasks } from '../services/roomTasks';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { formatDueTime } from '@/utils/formatting';
@@ -1177,6 +1178,35 @@ export default function RoomDetailScreen() {
     setShowReassignModal(true);
   };
 
+  /*
+   * The assignee row's button, in the app-wide workflow (client, 2026-11-28):
+   * nobody has the room → the picker; someone does → Reassign Room / Unassign
+   * (useAssigneeMenu), Unassign asked first. The attendant or technician taken
+   * off is told by the server, with a chat message from whoever did it.
+   */
+  const assigneeMenu = useAssigneeMenu();
+  const handleAssigneePress = (anchor: AnchorRect | null) => {
+    const current = assignedStaff;
+    if (!current?.id) {
+      handleReassign();
+      return;
+    }
+    assigneeMenu.show({
+      anchor,
+      what: `Room ${room.roomNumber}`,
+      assigneeName: current.name,
+      reassignLabel: 'Reassign Room',
+      onReassign: handleReassign,
+      onUnassign: async () => {
+        const removed = await unassignRoomsFromStaff([room.id], current.id, shift as 'AM' | 'PM', assignment.key);
+        if (removed === 0) throw new Error(`Room ${room.roomNumber} was already off ${current.name}'s list. Pull to refresh.`);
+        setAssignedStaff(undefined);
+        useRoomsStore.getState().setRoomAssignee(room.id, assignment.key, null);
+        void refreshHistory();
+      },
+    });
+  };
+
   const closeReassign = () => {
     setShowReassignModal(false);
     const back = reassignReturnTo.current;
@@ -1361,7 +1391,7 @@ export default function RoomDetailScreen() {
         historyEvents={historyEvents}
         onBackPress={handleBackPress}
         onStatusPress={canOpenStatusSheet ? handleStatusPress : undefined}
-        onReassign={canReassign ? handleReassign : undefined}
+        onReassign={canReassign ? handleAssigneePress : undefined}
         onAddNote={handleAddNote}
         onAddTask={handleAddTask}
         onSeeMoreTask={handleSeeMoreTask}
@@ -1502,6 +1532,7 @@ export default function RoomDetailScreen() {
         onReassignPress={canReassign ? handleReassign : undefined}
       />
 
+      {assigneeMenu.element}
       <ReassignModal
         visible={showReassignModal}
         onClose={closeReassign}

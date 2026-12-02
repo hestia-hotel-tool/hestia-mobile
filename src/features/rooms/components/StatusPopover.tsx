@@ -250,6 +250,8 @@ export default function StatusPopover({
   let placementFloor = minTop;
   /** Set when `placement === 'below'`: the most the card may take before it scrolls. */
   let belowMaxHeight: number | null = null;
+  /** The menu rose over its pill to fit: no tail. */
+  let tailHidden = false;
 
   if (!showTriangle) {
     /*
@@ -267,6 +269,19 @@ export default function StatusPopover({
     const spacing = spacingProp * scaleX;
     modalTopPosition = Math.max(minTop, buttonPosition.y + buttonPosition.height + spacing);
     trianglePlacement = 'top';
+    /*
+     * The whole menu, always (client, 2026-11-26: "this drop down should
+     * always show everything at once"). When it cannot fit under the pill —
+     * a low pill the list could not lift far enough — it rises until it does,
+     * never above the header, and drops its tail (it would point at the pill
+     * it now overlaps). Content that scrolls itself (`clampHeight`) is left as
+     * it was.
+     */
+    const fitTop = SCREEN_HEIGHT - insets.bottom - 12 * scaleX - modalHeight;
+    if (!clampHeight && modalTopPosition > fitTop) {
+      modalTopPosition = Math.max(minTop, fitTop);
+      tailHidden = true;
+    }
     // Never less than a usable card, even if the anchor is very low.
     belowMaxHeight = Math.max(
       160 * scaleX,
@@ -394,7 +409,7 @@ export default function StatusPopover({
           ]}
           pointerEvents="box-none"
         >
-          {showTriangle && (
+          {showTriangle && !tailHidden && (
             <View
               style={[
                 styles.trianglePointer,

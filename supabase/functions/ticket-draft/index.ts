@@ -128,7 +128,8 @@ serve(async (req) => {
       // If the model declines, the API re-runs the request on a fallback model in the same call.
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      max_tokens: 2048,
+      // Thinking is always on with this model and counts toward max_tokens: room for it and the JSON.
+      max_tokens: 8000,
       system: SYSTEM,
       // A short classification: low effort is plenty and keeps it quick.
       output_config: {

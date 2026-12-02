@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { scaleX } from '@/utils/responsive';
 import { Avatar } from '@/components/ui/Avatar';
+import { measureAnchor, type AnchorRect } from '@/components/assignment/useAssigneeMenu';
 
 export type FloorRow = {
   /** "2", "1", "-2"… */
@@ -11,8 +12,12 @@ export type FloorRow = {
   caption: string;
   /** Room floors can be opened in Rooms; levels without rooms cannot. */
   onViewRooms?: () => void;
-  /** Absent for people who cannot assign (technicians): no Assign Floor pill. */
-  onAssign?: () => void;
+  /**
+   * Absent for people who cannot assign (technicians): no Assign Floor pill.
+   * Called with where the pill is — an assigned floor opens the shared
+   * Reassign / Unassign menu under it (useAssigneeMenu).
+   */
+  onAssign?: (anchor: AnchorRect | null) => void;
   /**
    * Who has the floor's rooms (client, 2026-11-24: "when you assign a floor,
    * let their name and picture be on it"): the technician, and how many
@@ -61,7 +66,7 @@ export default function FloorsOverviewCard({ floors }: { floors: FloorRow[] }) {
             ) : floor.onAssign ? (
             <TouchableOpacity
               style={[styles.pill, styles.assignPill]}
-              onPress={floor.onAssign}
+              onPress={() => floor.onAssign?.(null)}
               activeOpacity={0.7}
               accessibilityRole="button"
               accessibilityLabel={`Assign floor ${floor.label}`}
@@ -80,6 +85,7 @@ export default function FloorsOverviewCard({ floors }: { floors: FloorRow[] }) {
 /** The floor's technician: photo and first name ("2 technicians" when it is shared). */
 function AssigneePill({ floor }: { floor: FloorRow }) {
   const a = floor.assignee!;
+  const ref = useRef<View>(null);
   const label = a.others > 0 ? `${a.others + 1} technicians` : a.name.trim().split(/\s+/)[0] ?? a.name;
   const body = (
     <>
@@ -97,15 +103,17 @@ function AssigneePill({ floor }: { floor: FloorRow }) {
     );
   }
   return (
-    <TouchableOpacity
-      style={[styles.pill, styles.assignPill]}
-      onPress={floor.onAssign}
-      activeOpacity={0.7}
-      accessibilityRole="button"
-      accessibilityLabel={`Floor ${floor.label} is ${a.name}'s. Reassign`}
-    >
-      {body}
-    </TouchableOpacity>
+    <View ref={ref} collapsable={false}>
+      <TouchableOpacity
+        style={[styles.pill, styles.assignPill]}
+        onPress={() => void measureAnchor(ref).then((anchor) => floor.onAssign?.(anchor))}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel={`Floor ${floor.label} is ${a.name}'s. Reassign or unassign`}
+      >
+        {body}
+      </TouchableOpacity>
+    </View>
   );
 }
 

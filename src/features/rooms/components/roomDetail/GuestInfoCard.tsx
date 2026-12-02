@@ -166,7 +166,7 @@ export default function GuestInfoCard({
         <View style={styles.infoColumn}>
           <Text style={[styles.categoryLabel, { color: labelColor }]}>{category}</Text>
 
-          <Text style={styles.guestName} numberOfLines={2}>
+          <Text style={styles.guestName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
             {guest.name}
           </Text>
 

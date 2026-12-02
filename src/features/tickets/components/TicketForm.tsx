@@ -47,6 +47,14 @@ const FREQUENT_CASES = [
   'Furniture & Fixtures',
 ];
 
+/**
+ * Laundry's tickets are one of two jobs, not a fault (client, 2026-11-28:
+ * "when it's Laundry department selected, dropdown option should either Pick
+ * up or Drop off"). The choice is the ticket's name.
+ */
+const LAUNDRY_ACTIONS = ['Pick Up', 'Drop Off'] as const;
+const isLaundryDepartment = (name: string | null | undefined) => /laundry/i.test(String(name ?? ''));
+
 type DepartmentUiItem = {
   id: string;
   name: string;
@@ -244,6 +252,22 @@ export default function TicketForm({
 
   const handleFrequentCaseSelect = (caseItem: string) => setTicketName(caseItem);
 
+  const isLaundry = isLaundryDepartment(selectedDepartmentName);
+  const [laundryOpen, setLaundryOpen] = useState(false);
+  const laundryChoice = (LAUNDRY_ACTIONS as readonly string[]).includes(ticketName) ? ticketName : null;
+  /*
+   * Crossing into or out of Laundry: a fault name means nothing to Laundry and
+   * "Pick Up" means nothing elsewhere, so the name starts over. Within the
+   * same kind it is kept. Compared during render (no effect): the department
+   * last seen is held in state.
+   */
+  const [laundrySeen, setLaundrySeen] = useState(isLaundry);
+  if (laundrySeen !== isLaundry) {
+    setLaundrySeen(isLaundry);
+    setLaundryOpen(isLaundry);
+    if (isLaundry ? !laundryChoice : !!laundryChoice) setTicketName('');
+  }
+
   // The camera, or several at once from the library — up to MAX_PHOTOS in all.
   const handleAddPicture = () => choosePhotoSource((source) => void addPictures(source));
   const addPictures = async (source: PhotoSource) => {
@@ -279,6 +303,10 @@ export default function TicketForm({
 
   const handleSubmit = async () => {
     // Validation
+    if (isLaundry && !laundryChoice) {
+      toast.show('Choose Pick Up or Drop Off', { type: 'error' });
+      return;
+    }
     if (!ticketName.trim()) {
       toast.show('Please enter a ticket name', { type: 'error' });
       return;
@@ -513,6 +541,57 @@ export default function TicketForm({
         </>
       ) : (
         <>
+      {isLaundry ? (
+        <>
+          {/* Laundry: Pick Up or Drop Off, in the pink frame; its chevron opens the two. */}
+          <Text style={styles.nameHeading}>Pick Up or Drop Off?</Text>
+          <TouchableOpacity
+            style={[styles.pinkBox, styles.laundryBox]}
+            onPress={() => setLaundryOpen((o) => !o)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={laundryChoice ? `Laundry: ${laundryChoice}. Change` : 'Choose Pick Up or Drop Off'}
+            accessibilityState={{ expanded: laundryOpen }}
+          >
+            <Text style={[styles.laundryValue, !laundryChoice && styles.laundryPlaceholder]} numberOfLines={1}>
+              {laundryChoice ?? 'Choose Pick Up or Drop Off'}
+            </Text>
+            <Icon
+              name="action-chevron-down-wide"
+              width={21 * scaleX}
+              height={9.88 * scaleX}
+              color="#5a759d"
+              style={laundryOpen ? { transform: [{ rotate: '180deg' }] } : undefined}
+            />
+          </TouchableOpacity>
+          {laundryOpen ? (
+            <View style={styles.frequentCases}>
+              {LAUNDRY_ACTIONS.map((action) => {
+                const isSelected = laundryChoice === action;
+                return (
+                  <TouchableOpacity
+                    key={action}
+                    style={styles.caseRow}
+                    onPress={() => {
+                      setTicketName(action);
+                      setLaundryOpen(false);
+                    }}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={action}
+                    accessibilityState={{ selected: isSelected }}
+                  >
+                    <Icon name="action-flag-priority" width={FLAG.width} height={FLAG.height} color={CASE_FLAG} />
+                    <Text style={styles.caseLabel}>{action}</Text>
+                    {isSelected ? <Icon name="action-check" width={CHECK.width} height={CHECK.height} color={INK} /> : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+        </>
+      ) : (
+        <>
       {/* Issue — the field, then the frequent cases. */}
       <Text style={styles.nameHeading}>Whats the Issue?</Text>
       <View style={styles.pinkBox}>
@@ -547,6 +626,8 @@ export default function TicketForm({
           );
         })}
       </View>
+        </>
+      )}
 
       {/* Urgency — the choice in a pink frame; its chevron opens the three options. */}
       <Text style={styles.priorityTitle}>Urgency</Text>
@@ -721,6 +802,22 @@ const styles = StyleSheet.create({
     borderRadius: 8 * scaleX,
     justifyContent: 'center',
     backgroundColor: '#ffffff',
+  },
+  laundryBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16 * scaleX,
+  },
+  laundryValue: {
+    flex: 1,
+    fontSize: 16 * scaleX,
+    fontFamily: typography.fontFamily.primary,
+    fontWeight: '400',
+    color: INK,
+  },
+  laundryPlaceholder: {
+    color: PLACEHOLDER,
   },
   nameInput: {
     height: '100%',

@@ -12,7 +12,7 @@
  */
 
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import { getUsersByDepartmentId } from '@features/account/services/user';
+import { getUsers, getUsersByDepartmentId } from '@features/account/services/user';
 import { loadRoomPickerRoomsByIds } from '@features/rooms/services/roomPicker';
 import { fetchStaffTicketStats } from './staff';
 import { deriveStaffShiftState, pickCurrentShift, toShiftWindow } from '../utils/shiftState';
@@ -30,7 +30,43 @@ import type {
   StaffWorkload,
 } from '../types/staffRoster.types';
 
+/**
+ * The Staff screen's "All Departments" (client, 2026-11-28: "regardless of the
+ * function (HK/ENG), all staff on shift should be listed").
+ */
+export const ALL_DEPARTMENTS_ID = 'all';
+
+/**
+ * Departments whose people are measured in rooms rather than tickets.
+ * Lower-cased because the `departments` table is free text and has been seeded
+ * with several spellings.
+ */
+const CLEANING_DEPARTMENTS = new Set(['hsk portier', 'laundry', 'housekeeping', 'hsk']);
+export const isCleaningDepartment = (name: string | null | undefined) =>
+  CLEANING_DEPARTMENTS.has(String(name ?? '').trim().toLowerCase());
+
+/** Of these people, the ones signed in to the app (migration 20261128110000). */
+async function fetchSignedInIds(userIds: string[]): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  const rpc = supabase.rpc.bind(supabase) as unknown as (
+    fn: string,
+    args: Record<string, unknown>
+  ) => PromiseLike<{ data: unknown; error: { message?: string } | null }>;
+  const { data, error } = await rpc('staff_signed_in_ids', { p_user_ids: userIds });
+  if (error) {
+    if (__DEV__) console.warn('[staffRoster] Could not read who is signed in', error.message);
+    return new Set();
+  }
+  const rows = (Array.isArray(data) ? data : []) as unknown[];
+  return new Set(
+    rows
+      .map((r) => (typeof r === 'string' ? r : (r as { staff_signed_in_ids?: string } | null)?.staff_signed_in_ids))
+      .filter((id): id is string => typeof id === 'string')
+  );
+}
+
 export interface StaffRosterQuery {
+  /** A department's id, or ALL_DEPARTMENTS_ID for everyone. */
   departmentId: string;
   departmentName: string;
   statKind: 'cleaning' | 'tickets';
@@ -286,12 +322,15 @@ export async function loadStaffRoster(
   if (!isSupabaseConfigured || !query.departmentId) return emptyRoster(null);
 
   // Independent, so they overlap rather than queue.
+  const everyone = query.departmentId === ALL_DEPARTMENTS_ID;
   const [usersResult, windows] = await Promise.all([
-    getUsersByDepartmentId(query.departmentId, { limit: 100 }),
+    everyone ? getUsers({ page: 1, limit: 100 }) : getUsersByDepartmentId(query.departmentId, { limit: 100 }),
     listShiftWindows(),
   ]);
 
-  const users = usersResult?.data ?? [];
+  // All Departments: staff only — an account with no department (support,
+  // platform) is not on anyone's roster.
+  const users = (usersResult?.data ?? []).filter((u) => !everyone || !!u.department);
   const shift =
     query.shift === 'current'
       ? pickCurrentShift(windows, now)
@@ -314,14 +353,22 @@ export async function loadStaffRoster(
   if (rostered.length === 0) return emptyRoster(shift);
   const userIds = rostered.map((u) => u.id);
 
-  const [assignmentsByShift, ticketStats, openBreaks] = await Promise.all([
-    query.statKind === 'cleaning'
-      ? fetchAssignments(userIds, windows.map((w) => w.id))
+  // Rooms or tickets per person: by their own department on All Departments,
+  // by the department chosen otherwise.
+  const kindOf = (user: (typeof rostered)[number]): 'cleaning' | 'tickets' =>
+    everyone ? (isCleaningDepartment(user.department) ? 'cleaning' : 'tickets') : query.statKind;
+  const cleaningIds = rostered.filter((u) => kindOf(u) === 'cleaning').map((u) => u.id);
+  const ticketIds = rostered.filter((u) => kindOf(u) === 'tickets').map((u) => u.id);
+
+  const [assignmentsByShift, ticketStats, openBreaks, signedIn] = await Promise.all([
+    cleaningIds.length > 0
+      ? fetchAssignments(cleaningIds, windows.map((w) => w.id))
       : Promise.resolve(new Map<string, Map<string, AssignmentBucket>>()),
-    query.statKind === 'tickets'
-      ? fetchStaffTicketStats(userIds)
+    ticketIds.length > 0
+      ? fetchStaffTicketStats(ticketIds)
       : Promise.resolve(new Map<string, any>()),
     fetchOpenBreaks(userIds),
+    fetchSignedInIds(userIds),
   ]);
 
   const forShift = shift ? (assignmentsByShift.get(shift.id) ?? new Map()) : new Map();
@@ -336,6 +383,7 @@ export async function loadStaffRoster(
   const roomsById = await loadRoomPickerRoomsByIds(currentRoomIds);
 
   const people: StaffRosterPerson[] = rostered.map((user) => {
+    const statKind = kindOf(user);
     const bucket = forShift.get(user.id) as AssignmentBucket | undefined;
     const facts = bucket?.facts ?? {
       total: 0,
@@ -362,8 +410,9 @@ export async function loadStaffRoster(
       jobTitle: user.jobTitle ?? user.role,
       state: deriveStaffShiftState({ facts, window: shift, now, onBreak: openBreaks.has(user.id) }),
       shiftName: shift?.name ?? '',
-      statKind: query.statKind,
-      work: query.statKind === 'cleaning' ? (bucket?.work ?? {
+      statKind,
+      signedIn: signedIn.has(user.id),
+      work: statKind === 'cleaning' ? (bucket?.work ?? {
         total: 0,
         completed: 0,
         inProgress: 0,
@@ -371,7 +420,7 @@ export async function loadStaffRoster(
         dirty: 0,
       }) : undefined,
       current,
-      tickets: query.statKind === 'tickets' ? ticketStats.get(user.id)?.summary : undefined,
+      tickets: statKind === 'tickets' ? ticketStats.get(user.id)?.summary : undefined,
       /*
        * Sorted by room number so the expanded list reads like a floor plan
        * rather than the order PostgREST happened to return.
@@ -380,7 +429,7 @@ export async function loadStaffRoster(
         a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }),
       ),
       ticketList:
-        query.statKind === 'tickets' ? (ticketStats.get(user.id)?.tickets ?? []) : [],
+        statKind === 'tickets' ? (ticketStats.get(user.id)?.tickets ?? []) : [],
     };
   });
 

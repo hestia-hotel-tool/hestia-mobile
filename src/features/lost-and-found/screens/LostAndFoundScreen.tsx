@@ -12,6 +12,7 @@ import LostAndFoundStatusPopover from '../components/LostAndFoundStatusPopover';
 import { rankShippedLocations } from '../utils/shippedLocationSuggestions';
 import BottomTabBar from '@/components/layout/BottomTabBar';
 import LostAndFoundHeader from '../components/LostAndFoundHeader';
+import { RegisterFab, REGISTER_FAB_CLEARANCE } from '../components/RegisterFab';
 import LostAndFoundTabs, { LOST_AND_FOUND_TAB_LABELS } from '../components/LostAndFoundTabs';
 import DaySeparator from '@/components/ui/DaySeparator';
 import LostAndFoundDraftCard from '../components/LostAndFoundDraftCard';
@@ -715,7 +716,6 @@ export default function LostAndFoundScreen() {
       {refreshing && !listLoading && <LoadingOverlay fullScreen message="Refreshing…" />}
       <LostAndFoundHeader
         onBackPress={handleBackPress}
-        onRegisterPress={handleRegisterPress}
         syncing={refetchLoading}
         onHeightChange={setHeaderHeight}
       />
@@ -850,6 +850,9 @@ export default function LostAndFoundScreen() {
         </ScrollView>
 
       </View>
+
+      {/* Register — floating on the right, above the tab bar (client, 2026-11-28). */}
+      <RegisterFab onPress={handleRegisterPress} />
 
       {/* Bottom Navigation */}
       <BottomTabBar />
@@ -987,7 +990,8 @@ const styles = StyleSheet.create({
   scrollContent: {
     // Figma 3128:32: the first card 15 under the chip band.
     paddingTop: 15 * scaleX,
-    paddingBottom: SCREEN_LAYOUT.listBottomInset * scaleX,
+    // Clears the tab bar and the floating Register button above it.
+    paddingBottom: Math.max(SCREEN_LAYOUT.listBottomInset, REGISTER_FAB_CLEARANCE) * scaleX,
     // Cards 409 wide (x=15.5) and 16 apart (4661:176 → 4661:201).
     paddingHorizontal: 15.5 * scaleX,
     gap: 16 * scaleX,

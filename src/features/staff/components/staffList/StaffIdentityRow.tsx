@@ -31,6 +31,10 @@ interface StaffIdentityRowProps {
   subLines?: number;
 }
 
+
+/** Signed in to the app: the On Shift green. Not signed in: a quiet grey. */
+const SIGNED_IN = '#41d541';
+const SIGNED_OUT = '#c3cad6';
 /**
  * Avatar, state dot, name, department — the row both the On Shift card and the
  * compact row open with (nodes 3810:682 and 3240:643, the same construction at
@@ -49,7 +53,14 @@ export default function StaffIdentityRow({
   subLines = 1,
 }: StaffIdentityRowProps) {
   const s = (n: number) => n * scaleX;
-  const chrome = SHIFT_GROUP_CHROME[person.state];
+  /*
+   * The dot says whether they are signed in to the app (client, 2026-11-28:
+   * "staff logged in should display the green dot"): green when they are,
+   * grey when not. It used to repeat the group colour, which the heading
+   * already says. Without the fact (an older roster) it keeps the group colour.
+   */
+  const dotColor =
+    person.signedIn === undefined ? SHIFT_GROUP_CHROME[person.state].color : person.signedIn ? SIGNED_IN : SIGNED_OUT;
 
   return (
     <View className="flex-row items-center" style={{ gap: s(L.identity.avatarToText) }}>
@@ -67,12 +78,11 @@ export default function StaffIdentityRow({
             bottom: s(L.identity.dotOffset.bottom),
             width: s(dotSize),
             height: s(dotSize),
-            backgroundColor: chrome.color,
+            backgroundColor: dotColor,
           }}
-          // The dot repeats the group heading, so it is decoration to a screen
-          // reader that has just heard "On Shift".
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
+          accessibilityLabel={person.signedIn === undefined ? undefined : person.signedIn ? 'Signed in' : 'Not signed in'}
+          accessibilityElementsHidden={person.signedIn === undefined}
+          importantForAccessibility={person.signedIn === undefined ? 'no-hide-descendants' : 'auto'}
         />
       </View>
 

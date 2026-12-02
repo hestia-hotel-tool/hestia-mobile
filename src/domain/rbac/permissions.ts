@@ -102,6 +102,8 @@ export const PERMISSIONS = {
   LOST_AND_FOUND_MANAGE: 'lost_and_found.manage',
   /** See every lost & found item, not only your own from today */
   LOST_AND_FOUND_READ_ALL: 'lost_and_found.read_all',
+  /** Register a lost & found item on someone else's behalf (found by / stored by) */
+  LOST_AND_FOUND_REGISTER_OTHERS: 'lost_and_found.register_others',
 
   // Staff
   /** View staff lists and workloads */

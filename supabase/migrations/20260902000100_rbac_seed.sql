@@ -97,7 +97,8 @@ DELETE FROM public.permissions WHERE name NOT IN (
   'audit.view',
   'rooms.porter.check',
   'rooms.notes.manage',
-  'lost_and_found.read_all'
+  'lost_and_found.read_all',
+  'lost_and_found.register_others'
 );
 
 -- 3. Departments.
@@ -180,7 +181,8 @@ INSERT INTO public.permissions (name, description) VALUES
   ('audit.view', 'Open the activity log'),
   ('rooms.porter.check', 'Mark a room checked on the porter round'),
   ('rooms.notes.manage', 'Delete anyone''s notes and tasks on a room'),
-  ('lost_and_found.read_all', 'See every lost & found item, not only your own from today')
+  ('lost_and_found.read_all', 'See every lost & found item, not only your own from today'),
+  ('lost_and_found.register_others', 'Register a lost & found item on someone else''s behalf (found by / stored by)')
 ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description;
 
 -- 5. Roles — one per distinct permission profile.
@@ -257,6 +259,7 @@ SELECT r.id, p.id
   ('full_access', 'rooms.porter.check'),
   ('full_access', 'rooms.notes.manage'),
   ('full_access', 'lost_and_found.read_all'),
+  ('full_access', 'lost_and_found.register_others'),
   ('hk_room_attendant', 'tab.rooms.view'),
   ('hk_room_attendant', 'rooms.read'),
   ('hk_room_attendant', 'tab.chat.view'),
@@ -351,6 +354,7 @@ SELECT r.id, p.id
   ('ops_senior', 'reports.view'),
   ('ops_senior', 'rooms.notes.manage'),
   ('ops_senior', 'lost_and_found.read_all'),
+  ('ops_senior', 'lost_and_found.register_others'),
   ('fo_agent', 'tab.home.view'),
   ('fo_agent', 'tab.rooms.view'),
   ('fo_agent', 'rooms.read'),
@@ -438,6 +442,7 @@ SELECT r.id, p.id
   ('technical', 'rooms.rush.toggle'),
   ('technical', 'rooms.flag.toggle'),
   ('technical', 'lost_and_found.read_all'),
+  ('technical', 'lost_and_found.register_others'),
   ('fnb_kitchen', 'tab.chat.view'),
   ('fnb_kitchen', 'chat.create'),
   ('fnb_kitchen', 'chat.groups.manage'),
@@ -497,7 +502,8 @@ SELECT r.id, p.id
   ('engineering_lead', 'tab.rooms.view'),
   ('engineering_lead', 'rooms.out_of_order.toggle'),
   ('engineering_lead', 'rooms.engineering.assign'),
-  ('engineering_lead', 'lost_and_found.read_all')
+  ('engineering_lead', 'lost_and_found.read_all'),
+  ('engineering_lead', 'lost_and_found.register_others')
  )
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
@@ -586,11 +592,11 @@ BEGIN
   IF n_titles <> 23 THEN
     RAISE EXCEPTION 'expected 23 job titles, found %', n_titles;
   END IF;
-  IF n_perms  <> 49 THEN
-    RAISE EXCEPTION 'expected 49 permissions, found %', n_perms;
+  IF n_perms  <> 50 THEN
+    RAISE EXCEPTION 'expected 50 permissions, found %', n_perms;
   END IF;
-  IF n_grants <> 289 THEN
-    RAISE EXCEPTION 'expected 289 role_permissions, found %', n_grants;
+  IF n_grants <> 293 THEN
+    RAISE EXCEPTION 'expected 293 role_permissions, found %', n_grants;
   END IF;
 END $$;
 

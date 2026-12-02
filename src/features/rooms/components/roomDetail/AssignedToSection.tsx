@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { View, Text, TouchableOpacity, Image, StyleSheet, ActivityIndicator } from 'react-native';
 import { typography } from '@/theme';
 import { scaleX, ASSIGNED_TO } from '../../constants/roomDetailStyles';
+import { measureAnchor, type AnchorRect } from '@/components/assignment/useAssigneeMenu';
 
 export type AssignedStaffInfo = {
   id: string;
@@ -15,7 +16,12 @@ export type AssignedStaffInfo = {
 interface AssignedToSectionProps {
   /** When null/undefined, shows empty assignee row with Reassign (Arrival / ArrivalDeparture parity with Figma). */
   staff: AssignedStaffInfo | null | undefined;
-  onReassignPress?: () => void;
+  /**
+   * The button: "Assign" when nobody has the room, "Reassign" when someone
+   * does (the screen then offers Reassign Room / Unassign — useAssigneeMenu).
+   * Called with where the button is on screen.
+   */
+  onReassignPress?: (anchor: AnchorRect | null) => void;
   isLoading?: boolean;
 }
 
@@ -24,6 +30,11 @@ export default function AssignedToSection({
   onReassignPress,
   isLoading = false,
 }: AssignedToSectionProps) {
+  const buttonRef = useRef<View>(null);
+  const press = () => {
+    if (!onReassignPress) return;
+    void measureAnchor(buttonRef).then(onReassignPress);
+  };
   if (!staff) {
     return (
       <View style={styles.container}>
@@ -34,7 +45,7 @@ export default function AssignedToSection({
         {onReassignPress ? (
           <TouchableOpacity
             style={styles.reassignButton}
-            onPress={onReassignPress}
+            onPress={press}
             activeOpacity={0.7}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             disabled={isLoading}
@@ -42,7 +53,7 @@ export default function AssignedToSection({
             {isLoading ? (
               <ActivityIndicator size="small" color={ASSIGNED_TO.reassignButton.color ?? '#ffffff'} />
             ) : (
-              <Text style={styles.reassignButtonText}>Reassign</Text>
+              <Text style={styles.reassignButtonText}>Assign</Text>
             )}
           </TouchableOpacity>
         ) : null}
@@ -90,9 +101,10 @@ export default function AssignedToSection({
 
       {/* Right Column: Reassign Button — none without a handler (no rooms.reassign): read-only. */}
       {onReassignPress ? (
+        <View ref={buttonRef} collapsable={false}>
         <TouchableOpacity
           style={styles.reassignButton}
-          onPress={onReassignPress}
+          onPress={press}
           activeOpacity={0.7}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           disabled={isLoading}
@@ -103,6 +115,7 @@ export default function AssignedToSection({
             <Text style={styles.reassignButtonText}>Reassign</Text>
           )}
         </TouchableOpacity>
+        </View>
       ) : null}
     </View>
   );

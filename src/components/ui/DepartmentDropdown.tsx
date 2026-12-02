@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Platform, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { View, Text, Pressable } from '@/tw';
-import { Icon } from '@/components/Icon';
+import { Icon, type IconName } from '@/components/Icon';
 import { scaleX } from '@/utils/responsive';
 import { typography } from '@/theme';
 import { departmentIconName, departmentGlyphHeight } from '@/lib/departments';
@@ -33,15 +33,29 @@ const TONE: Record<DepartmentDropdownTone, { chosen: { bg: string; ink: string }
 };
 
 /** The department's mark on its disc: the registry glyph, or its initials. */
-function DepartmentDisc({ name, size, colors }: { name: string; size: number; colors: { bg: string; ink: string } }) {
-  const iconName = departmentIconName(name);
+function DepartmentDisc({
+  name,
+  icon,
+  size,
+  colors,
+}: {
+  name: string;
+  icon?: IconName;
+  size: number;
+  colors: { bg: string; ink: string };
+}) {
+  const iconName = icon ?? departmentIconName(name);
   return (
     <View
       className="items-center justify-center overflow-hidden"
       style={{ width: s(size), height: s(size), borderRadius: s(size / 2), backgroundColor: colors.bg }}
     >
       {iconName ? (
-        <Icon name={iconName} size={departmentGlyphHeight(iconName) * scaleX * (size / 55.482)} color={colors.ink} />
+        <Icon
+          name={iconName}
+          size={(icon ? 24 : departmentGlyphHeight(iconName)) * scaleX * (size / 55.482)}
+          color={colors.ink}
+        />
       ) : (
         <Text style={{ fontSize: s(size * 0.32), fontFamily: typography.fontFamily.primary, fontWeight: '700', color: colors.ink }}>
           {departmentInitials(name)}
@@ -52,7 +66,8 @@ function DepartmentDisc({ name, size, colors }: { name: string; size: number; co
 }
 
 export interface DepartmentDropdownProps {
-  departments: readonly { id: string; name: string }[];
+  /** `icon` overrides the name's glyph — e.g. "All Departments" on Staff. */
+  departments: readonly { id: string; name: string; icon?: IconName }[];
   activeId: string | null;
   onSelect: (id: string) => void;
   tone?: DepartmentDropdownTone;
@@ -92,7 +107,11 @@ export function DepartmentDropdown({
         className="flex-row items-center bg-surface-primary"
         style={[styles.box, { height: s(height) }]}
       >
-        {active ? <DepartmentDisc name={active.name} size={55.482} colors={colors.chosen} /> : <View style={{ width: s(55.482) }} />}
+        {active ? (
+          <DepartmentDisc name={active.name} icon={active.icon} size={55.482} colors={colors.chosen} />
+        ) : (
+          <View style={{ width: s(55.482) }} />
+        )}
         <Text style={styles.name} numberOfLines={1}>
           {active?.name ?? 'No departments'}
         </Text>
@@ -119,7 +138,7 @@ export function DepartmentDropdown({
               className="flex-row items-center"
               style={[styles.option, index > 0 && styles.optionRule]}
             >
-              <DepartmentDisc name={department.name} size={40} colors={colors.option} />
+              <DepartmentDisc name={department.name} icon={department.icon} size={40} colors={colors.option} />
               <Text style={styles.optionName} numberOfLines={1}>
                 {department.name}
               </Text>

@@ -650,7 +650,8 @@ export default function StatusChangeModal({
 }
 
 /** Design px the Set Promise Time row adds to the sheet — 78 tall, 37 above it. */
-const PROMISE_ROW_HEIGHT = 115;
+/** The Set Promise Time row's share of the sheet (exported: the Rooms list makes room for it). */
+export const PROMISE_ROW_HEIGHT = 115;
 
 const REASON_MAX = 280;
 /** How many staff the @ list offers at once. */
@@ -1058,11 +1059,17 @@ const styles = StyleSheet.create({
     fontFamily: typography.fontFamily.primary,
     color: '#f92424',
   },
+  /*
+   * Four equal columns, reaching into the sheet's side padding: the icons
+   * spread wider and each label has more room (client, 2026-11-26: "increase
+   * the space between each icon — there is a lot of space on the side").
+   */
   optionsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'flex-start',
     alignItems: 'flex-start',
+    marginHorizontal: -16 * scaleX,
   },
   /** Figma 406-1783, node 4352:2919: 357 x 78 on #f7f9fb, disc at 18, label at 82. */
   promiseRow: {

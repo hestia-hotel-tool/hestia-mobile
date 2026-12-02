@@ -169,12 +169,26 @@ export function ItemStatusPill({ chrome, onStatusPress, updating = false, size =
   const chipBody = updating ? (
     <ActivityIndicator size="small" color={chipTone.label} />
   ) : (
-    <Text
-      style={{ fontSize: CHIP.fontSize * scaleX, fontFamily: 'Helvetica', fontWeight: '700', color: chipTone.label }}
-      numberOfLines={1}
-    >
-      {chrome.pillLabel}
-    </Text>
+    <>
+      <Text
+        style={{ fontSize: CHIP.fontSize * scaleX, fontFamily: 'Helvetica', fontWeight: '700', color: chipTone.label }}
+        numberOfLines={1}
+      >
+        {chrome.pillLabel}
+      </Text>
+      {/* The arrow says it can be changed (client, 2026-11-27: without it H/K
+          management did not know the chip opens the status menu). Only when it does. */}
+      {onStatusPress ? (
+        <Icon
+          name="action-chevron-down-wide"
+          width={11 * scaleX}
+          height={5.2 * scaleX}
+          color={chipTone.label}
+          strokeWidth={4.5}
+          style={{ marginLeft: 6 * scaleX }}
+        />
+      ) : null}
+    </>
   );
 
   const shape =

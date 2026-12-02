@@ -52,6 +52,7 @@ function navigateFromPushData(data: PushData & Record<string, unknown>) {
   const chatId = str(data.chatId);
   const roomId = str(data.roomId);
   const ticketId = str(data.ticketId);
+  const lostAndFoundId = str(data.lostAndFoundId);
 
   if (notificationId) {
     void markNotificationRead(notificationId).then((n) => n && invalidateNotificationBadges());
@@ -59,8 +60,14 @@ function navigateFromPushData(data: PushData & Record<string, unknown>) {
 
   if (type === 'chat_message' && chatId) {
     router.push(`/chat/${chatId}`);
+  } else if (type === 'lost_found_registered' && lostAndFoundId) {
+    router.push({ pathname: '/lost-and-found/[id]', params: { id: lostAndFoundId } });
   } else if (
-    (type === 'ticket_tag' || type === 'ticket_assigned' || type === 'ticket_created' || type === 'ticket_solved') &&
+    (type === 'ticket_tag' ||
+      type === 'ticket_assigned' ||
+      type === 'ticket_unassigned' ||
+      type === 'ticket_created' ||
+      type === 'ticket_solved') &&
     ticketId
   ) {
     router.push({ pathname: '/ticket/[id]', params: { id: ticketId } });

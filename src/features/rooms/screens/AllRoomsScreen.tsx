@@ -1,6 +1,6 @@
 import React, { useState, useRef, useMemo, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { View, FlatList, ScrollView, StyleSheet, RefreshControl, useWindowDimensions, Text, Platform, Alert } from 'react-native';
+import { View, FlatList, ScrollView, StyleSheet, RefreshControl, useWindowDimensions, Text, Platform } from 'react-native';
 import { SafeKeyboardAvoidingView as KeyboardAvoidingView } from '@/components/ui/SafeKeyboardAvoidingView';
 import { useNavigation, useRoute, useFocusEffect , NativeStackNavigationProp } from 'expo-router';
 import { BottomTabNavigationProp } from 'expo-router/js-tabs';
@@ -33,6 +33,7 @@ import StatusChangeModal, {
   STATUS_MODAL_SPACING,
   statusOptionsFor,
   statusSheetHeight,
+  PROMISE_ROW_HEIGHT,
 } from '../components/StatusChangeModal';
 import type { RootStackParamList, MainTabsParamList } from '@/types/navigation';
 import { useAuth } from '@features/auth/hooks/useAuth';
@@ -55,6 +56,7 @@ import StaffActionMenu, {
   type StaffRoomsAction,
 } from '@features/staff/components/staffRooms/StaffActionMenu';
 import type { MeasureAnchor, WindowRect } from '../hooks/useRevealBelow';
+import { confirmUnassign } from '@/components/assignment/useAssigneeMenu';
 import { CARD_DIMENSIONS } from '../constants/allRoomsStyles';
 import { getShiftFromTime } from '@/utils/shiftUtils';
 import { useShiftLock } from '@features/account/hooks/useShiftLock';
@@ -277,10 +279,20 @@ export default function AllRoomsScreen() {
    */
   const canChangeStatus = canChangeAnyStatus || canSetPriority || canFlag;
   /** Tallest the menu can be for this reader (current status not excluded) — sizes the lift. */
-  const statusSheetDesignHeight = statusSheetHeight(
-    statusOptionsFor('Unknown' as never, { canSetPriority, canInspect }).length,
-    canFlag
-  );
+  /*
+   * How tall the status menu can be, so the list scrolls the room up far
+   * enough to show all of it at once — no scrolling inside the menu (client,
+   * 2026-11-26: "Promise time is hidden, you need to scroll to see it"). The
+   * full two rows of options, the Flag row, and Promise Time (housekeeping) or
+   * Out of Order (engineering).
+   */
+  const statusSheetDesignHeight =
+    homeVariant === 'engineering'
+      ? statusSheetHeight(4, canFlag) + (canToggleOutOfOrder ? 80 : 0)
+      : statusSheetHeight(
+          Math.max(8, statusOptionsFor('Unknown' as never, { canSetPriority, canInspect }).length),
+          canFlag
+        ) + (canInspect ? PROMISE_ROW_HEIGHT : 0);
   const { user: profile } = useUser();
   /**
    * Supervisors and housekeeping leadership get the profile header — Figma
@@ -810,6 +822,8 @@ export default function AllRoomsScreen() {
     bottomInset: insets.bottom,
     sheetHeight: statusSheetDesignHeight,
     spacing: STATUS_MODAL_SPACING,
+    // Lift no higher than the header's bottom edge, so the tapped pill stays in view above the menu.
+    liftFloor: useProfileHeader && profileHeaderHeight != null ? profileHeaderHeight + 8 * scaleX : undefined,
   });
 
   /**
@@ -937,6 +951,10 @@ export default function AllRoomsScreen() {
     try {
       await unassignRoomsFromStaff([room.id], staff.userId, shift, assignment.key);
       setRoomAssignee(room.id, assignment.key, null);
+      toast.show(`Room ${room.roomNumber} is no longer ${staff.name ? `${staff.name}'s` : 'assigned'}.`, {
+        type: 'success',
+        title: 'Unassigned',
+      });
     } catch (e) {
       toast.show(
         `Room ${room.roomNumber} was not unassigned. ${e instanceof Error ? e.message : 'Please try again.'}`,
@@ -955,11 +973,8 @@ export default function AllRoomsScreen() {
       // After the menu has faded: iOS shows one modal at a time.
       setTimeout(() => handleAssignStaffPress(room), 350);
     } else if (action === 'unassign') {
-      const who = assigneeOf(room)?.name ?? `the ${assignment.assigneeNoun.one.toLowerCase()}`;
-      Alert.alert(`Unassign Room ${room.roomNumber}?`, `It will no longer be ${who}'s this shift.`, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Unassign', style: 'destructive', onPress: () => void unassignRoom(room) },
-      ]);
+      // The same question as everywhere else (useAssigneeMenu).
+      confirmUnassign(`Room ${room.roomNumber}`, assigneeOf(room)?.name, () => void unassignRoom(room));
     }
   };
 

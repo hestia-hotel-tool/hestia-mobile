@@ -36,7 +36,7 @@ export default function InspectionItemRow({ item, editable, onGood, onIssue }: I
       </View>
 
       <View style={styles.text}>
-        <Text style={styles.name} numberOfLines={2}>
+        <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
           {item.name}
         </Text>
         {issue && item.note ? (

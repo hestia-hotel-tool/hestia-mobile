@@ -15,7 +15,8 @@ import type { ShiftType , CategorySection } from '../types/home.types';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { userProfileFromSession } from '@features/account/services/user';
 import { useUserStore } from '@features/account/store/useUserStore';
-import { assignRoomsToStaff, getDistinctAssignedRoomIdsOrderedByAssignmentCreatedAt, getRoomNumbersByIds } from '@features/rooms/services/rooms';
+import { assignRoomsToStaff, getDistinctAssignedRoomIdsOrderedByAssignmentCreatedAt, getRoomNumbersByIds, unassignRoomsFromStaff } from '@features/rooms/services/rooms';
+import { useAssigneeMenu, type AnchorRect } from '@/components/assignment/useAssigneeMenu';
 import ReassignModal from '@features/rooms/components/roomDetail/ReassignModal';
 import { useAssignmentDepartment } from '@/domain/useAssignmentDepartment';
 import { useRoomsStore } from '@features/rooms/store/useRoomsStore';
@@ -219,6 +220,9 @@ export default function HomeScreen() {
   /** Engineering → Assign Floor: the floor being given to a technician, while the picker is open. */
   const assignment = useAssignmentDepartment();
   const [floorToAssign, setFloorToAssign] = useState<{ label: string; roomIds: string[] } | null>(null);
+  /** An assigned floor's Reassign Floor / Unassign menu (useAssigneeMenu). */
+  const floorMenu = useAssigneeMenu();
+  const showFloorMenu = floorMenu.show;
 
   /*
    * Engineering and In Room Dining read the same dashboard over their own
@@ -926,6 +930,23 @@ export default function HomeScreen() {
     return out;
   }, [roomsForHome, homeData.selectedShift]);
 
+  /** Each floor's technicians and the rooms each holds there — what Unassign takes back. */
+  const holdersByFloor = useMemo(() => {
+    const roomsPM = roomsForHome.roomsPM ?? [];
+    const usePMRooms = homeData.selectedShift === 'PM' && roomsPM.length > 0;
+    const source = usePMRooms ? roomsPM : (roomsForHome.rooms ?? []);
+    const byFloor = new Map<string, Map<string, string[]>>();
+    for (const room of source) {
+      const tech = room.assignees?.engineering;
+      const floor = getFloorFromRoomNumber(room.roomNumber);
+      if (!tech?.userId || floor === null || !room.id) continue;
+      const people = byFloor.get(String(floor)) ?? new Map<string, string[]>();
+      people.set(tech.userId, [...(people.get(tech.userId) ?? []), room.id]);
+      byFloor.set(String(floor), people);
+    }
+    return byFloor;
+  }, [roomsForHome, homeData.selectedShift]);
+
   /** The shift's rooms by floor — what Assign Floor gives a technician. */
   const roomIdsByFloor = useMemo(() => {
     const roomsPM = roomsForHome.roomsPM ?? [];
@@ -964,8 +985,32 @@ export default function HomeScreen() {
           },
         } as any),
       // Every room on the floor to one technician, for the shift on screen.
+      // Nobody on it → the picker; someone → Reassign Floor / Unassign (the
+      // app-wide workflow, client 2026-11-28).
       onAssign: canAssignFloors
-        ? () => setFloorToAssign({ label, roomIds: roomIdsByFloor.get(label) ?? [] })
+        ? (anchor: AnchorRect | null) => {
+            const pick = () => setFloorToAssign({ label, roomIds: roomIdsByFloor.get(label) ?? [] });
+            const holders = holdersByFloor.get(label);
+            const who = assigneesByFloor.get(label);
+            if (!holders || holders.size === 0 || !who) {
+              pick();
+              return;
+            }
+            showFloorMenu({
+              anchor,
+              what: `Floor ${label}`,
+              assigneeName: who.others > 0 ? null : who.name,
+              reassignLabel: 'Reassign Floor',
+              onReassign: pick,
+              onUnassign: async () => {
+                const shift = homeData.selectedShift === 'PM' ? 'PM' : 'AM';
+                for (const [userId, roomIds] of holders) {
+                  await unassignRoomsFromStaff(roomIds, userId, shift, 'engineering');
+                }
+                await fetchRooms(effectiveShift, { force: true, silent: true });
+              },
+            });
+          }
         : undefined,
       assignee: assigneesByFloor.get(label),
     }));
@@ -974,7 +1019,7 @@ export default function HomeScreen() {
       { label: '-1', caption: 'Technical Room', onAssign: assignSoon },
     ];
     return [...roomFloors, ...levelsWithoutRooms];
-  }, [chrome.floors, roomFloorOptions, navigation, homeData.selectedShift, toast, assignment.key, assignment.canAssign, roomIdsByFloor, assigneesByFloor]);
+  }, [chrome.floors, roomFloorOptions, navigation, homeData.selectedShift, toast, assignment.key, assignment.canAssign, roomIdsByFloor, assigneesByFloor, holdersByFloor, showFloorMenu, fetchRooms, effectiveShift]);
 
   const handleFloorTechnicianSelect = async (staffId: string, member?: { name?: string }) => {
     const floor = floorToAssign;
@@ -1468,6 +1513,7 @@ export default function HomeScreen() {
         headerHeight={headerBottom}
       />
 
+      {floorMenu.element}
       {/* Engineering → Assign Floor: pick the technician who takes every room on it. */}
       <ReassignModal
         visible={!!floorToAssign}

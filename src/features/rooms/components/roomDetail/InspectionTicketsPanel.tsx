@@ -300,7 +300,7 @@ function IssueHeader({ item, raised, large }: { item: InspectionItem; raised: bo
         </View>
       </View>
       <View style={styles.bandText}>
-        <Text style={styles.bandName} numberOfLines={2}>
+        <Text style={styles.bandName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
           {item.name}
         </Text>
         {raised ? <Text style={styles.raised}>Ticket created</Text> : null}

@@ -40,9 +40,18 @@ interface ReassignModalProps {
    * Technicians (engineering) — migration 20261118090000.
    */
   assignmentDepartment?: AssignmentDepartment;
+  /**
+   * Anyone in this department, not just Room Attendants / Technicians — the
+   * ticket picker (client, 2026-11-28: one picker for Rooms, Engineering and
+   * Tickets). Overrides `assignmentDepartment`; the roster shows ticket counts
+   * instead of rooms.
+   */
+  departmentScope?: { id: string; name: string } | null;
 }
 
 type Tab = 'am' | 'pm';
+
+const EMPTY_STAFF: StaffMember[] = [];
 
 /**
  * Pick who cleans a room — drawn like the Staff roster, so the two read as one
@@ -67,17 +76,24 @@ export default function ReassignModal({
   showAutoAssign = true,
   shift,
   assignmentDepartment = 'housekeeping',
+  departmentScope = null,
 }: ReassignModalProps) {
   const s = (n: number) => n * scaleX;
   const [tab, setTab] = useState<Tab>(shift === 'PM' ? 'pm' : 'am');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [attendants, setAttendants] = useState<StaffMember[] | null>(null);
-  const [department, setDepartment] = useState<{ id: string; name: string } | null>(null);
+  const [roomDepartment, setDepartment] = useState<{ id: string; name: string } | null>(null);
+  const [roomAttendants, setAttendants] = useState<StaffMember[] | null>(null);
+  /** The ticket picker's department, else Housekeeping / Engineering as looked up. */
+  const department = departmentScope ?? roomDepartment;
+  /** Room Attendants / Technicians only; the ticket picker narrows by nobody. */
+  const attendants = departmentScope ? EMPTY_STAFF : roomAttendants;
 
   // Loaded each time it opens, so a newly rostered attendant shows.
   useEffect(() => {
     if (!visible) return;
+    // Everyone in the department: nothing to look up (see `department` below).
+    if (departmentScope) return;
     let cancelled = false;
     void Promise.all([fetchAssignableStaff(assignmentDepartment), getDepartments()]).then(([people, depts]) => {
       if (cancelled) return;
@@ -91,7 +107,7 @@ export default function ReassignModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, assignmentDepartment]);
+  }, [visible, assignmentDepartment, departmentScope]);
 
   // Reopen on the room's shift, with no search.
   useEffect(() => {
@@ -104,7 +120,12 @@ export default function ReassignModal({
 
   const { roster, loading, error } = useStaffRoster(
     visible && department
-      ? { departmentId: department.id, departmentName: department.name, statKind: 'cleaning', shift: tab === 'am' ? 'AM' : 'PM' }
+      ? {
+          departmentId: department.id,
+          departmentName: department.name,
+          statKind: departmentScope ? 'tickets' : 'cleaning',
+          shift: tab === 'am' ? 'AM' : 'PM',
+        }
       : null
   );
 
@@ -116,7 +137,7 @@ export default function ReassignModal({
       .map((section) => ({
         ...section,
         data: section.people
-          .filter((p) => attendantIds.has(p.id))
+          .filter((p) => !!departmentScope || attendantIds.has(p.id))
           // Not the person the room is leaving: reassigning to them changes
           // nothing (client, 2026-11-16).
           .filter((p) => p.id !== currentAssignedStaffId)
@@ -130,7 +151,7 @@ export default function ReassignModal({
           .sort((a, b) => (a.work?.total ?? 0) - (b.work?.total ?? 0)),
       }))
       .filter((section) => section.data.length > 0);
-  }, [roster, attendantIds, query, currentAssignedStaffId]);
+  }, [roster, attendantIds, query, currentAssignedStaffId, departmentScope]);
 
   const select = (person: StaffRosterPerson) => {
     onStaffSelect(person.id, attendants?.find((a) => a.id === person.id));
@@ -183,12 +204,12 @@ export default function ReassignModal({
               <TextInput
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search attendants"
+                placeholder={departmentScope ? 'Search staff' : 'Search attendants'}
                 placeholderTextColor="#9aa7bd"
                 autoFocus
                 returnKeyType="search"
                 style={{ flex: 1, fontSize: s(16), fontFamily: typography.fontFamily.primary, color: '#334866', paddingVertical: 0 }}
-                accessibilityLabel="Search attendants"
+                accessibilityLabel={departmentScope ? 'Search staff' : 'Search attendants'}
               />
             </View>
           </View>
@@ -295,8 +316,12 @@ export default function ReassignModal({
                 {error
                   ? error
                   : query.trim()
-                    ? 'No attendant matches your search.'
-                    : `No room attendants are rostered on the ${tab === 'am' ? 'AM' : 'PM'} shift.`}
+                    ? departmentScope
+                      ? 'No one matches your search.'
+                      : 'No attendant matches your search.'
+                    : departmentScope
+                      ? `No one in ${departmentScope.name} is rostered on the ${tab === 'am' ? 'AM' : 'PM'} shift.`
+                      : `No room attendants are rostered on the ${tab === 'am' ? 'AM' : 'PM'} shift.`}
               </Text>
             )
           }

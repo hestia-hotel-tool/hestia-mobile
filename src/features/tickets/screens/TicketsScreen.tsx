@@ -11,6 +11,7 @@ import {
   TextInput,
   ScrollView,
   Alert,
+  Animated,
 } from 'react-native';
 import { router, useNavigation, useRoute, useFocusEffect , NativeStackNavigationProp } from 'expo-router';
 import type { RootStackParamList } from '@/types/navigation';
@@ -55,16 +56,19 @@ import { FilterModalOverlay, RoomsFilterSheet } from '@/components/filters';
 
 /**
  * Figma 667:3068 (4702:2175): All / Open / Closed / Drafts (n) as chips, the
- * filter glyph at the end — no My Tickets (user, 2026-11-19). Home's ticket
+ * filter glyph at the end. My Tickets (n) is back after All (user, 2026-11-28:
+ * "Felix needs a My Tickets section for viewing his assigned tickets
+ * clearly") — the open tickets assigned to you, counted. Home's ticket
  * counts open this list filtered to their department and status (route
  * params); the filter bar names that filter and clears it.
  */
-const TICKET_TABS: readonly TicketTab[] = ['all', 'open', 'closed', 'drafts'];
-/** A tab from a route or a stored selection; the retired 'myTickets' (older links) opens All. */
+const TICKET_TABS: readonly TicketTab[] = ['all', 'myTickets', 'open', 'closed', 'drafts'];
+/** A tab from a route or a stored selection; an unknown one opens All. */
 const asTicketTab = (tab: unknown): TicketTab | undefined =>
   typeof tab === 'string' && (TICKET_TABS as readonly string[]).includes(tab) ? (tab as TicketTab) : tab ? 'all' : undefined;
 const TICKET_TAB_LABELS: Record<TicketTab, string> = {
   all: 'All',
+  myTickets: 'My Tickets',
   open: 'Open',
   closed: 'Closed',
   drafts: 'Drafts',
@@ -116,6 +120,15 @@ export default function TicketsScreen() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterAnchor, setFilterAnchor] = useState<{ top: number; bottom: number } | null>(null);
   const chipsRowRef = React.useRef<View>(null);
+  /*
+   * How far the list has scrolled: the chips slide up to the header as it
+   * scrolls (client, 2026-11-26), back down at the top.
+   */
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const onListScroll = React.useMemo(
+    () => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: false }),
+    [scrollY]
+  );
   const [ticketsData, setTicketsData] = useState<TicketsScreenData | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -257,6 +270,7 @@ export default function TicketsScreen() {
   };
 
   const handleTabChange = (tab: TicketTab) => {
+    scrollY.setValue(0); // the new list starts at the top
     setSelectedTab(tab);
     // TODO: Filter tickets based on selected tab
   };
@@ -409,7 +423,7 @@ export default function TicketsScreen() {
             </View>
           ) : null}
         </View>
-        <Text style={styles.statusGridLabel} numberOfLines={1}>
+        <Text style={styles.statusGridLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
           {label}
         </Text>
       </TouchableOpacity>
@@ -443,6 +457,11 @@ export default function TicketsScreen() {
 
   // Filter tickets based on selected tab
   // The tab's own rules (and any filter Home passed in), before the department filter.
+  const isOpen = (ticket: TicketData) =>
+    ticket.status === 'unsolved' || ticket.status === 'inProgress' || ticket.status === 'paused' || ticket.status === 'ofo';
+  /** My Tickets: open and assigned to me (closed ones are under Closed). */
+  const isMineOpen = (ticket: TicketData) => !!currentUserId && ticket.assignedToId === currentUserId && isOpen(ticket);
+  const myOpenCount = tickets.filter(isMineOpen).length;
   const passesTab = (ticket: TicketData) => {
     const params = (route as any).params as
       | {
@@ -474,10 +493,10 @@ export default function TicketsScreen() {
       }
     }
 
-    if (selectedTab === 'open') {
-      return (
-        ticket.status === 'unsolved' || ticket.status === 'inProgress' || ticket.status === 'paused' || ticket.status === 'ofo'
-      );
+    if (selectedTab === 'myTickets') {
+      return isMineOpen(ticket);
+    } else if (selectedTab === 'open') {
+      return isOpen(ticket);
     } else if (selectedTab === 'closed') {
       return ticket.status === 'done';
     } else if (selectedTab === 'drafts') {
@@ -624,6 +643,8 @@ export default function TicketsScreen() {
             )}
             ListEmptyComponent={<EmptyTicketsState selectedTab="drafts" />}
             showsVerticalScrollIndicator={false}
+            onScroll={onListScroll}
+            scrollEventThrottle={16}
           />
         ) : (
         <FlatList
@@ -634,6 +655,8 @@ export default function TicketsScreen() {
           ]}
           data={filteredTickets}
           keyExtractor={(ticket) => ticket.id}
+          onScroll={onListScroll}
+          scrollEventThrottle={16}
           renderItem={({ item: ticket, index }) => {
             // A line above each day's first ticket — "Today", "Yesterday", a
             // weekday or a date (as Lost & Found, Figma 4735:346). Tickets are
@@ -896,7 +919,22 @@ export default function TicketsScreen() {
       />
 
       {/* Chips — Figma 4702:2175: 16 in, 12 apart; the filter glyph at the end. */}
-      <View ref={chipsRowRef} collapsable={false} style={[styles.chipsRow, { top: TICKETS_HEADER_HEIGHT * scaleX + topShift }]}>
+      <Animated.View
+        ref={chipsRowRef}
+        collapsable={false}
+        style={[
+          styles.chipsRow,
+          {
+            top: TICKETS_HEADER_HEIGHT * scaleX + topShift,
+            // 24 under the header at rest, 6 once the list has scrolled 24.
+            paddingTop: scrollY.interpolate({
+              inputRange: [0, 24],
+              outputRange: [(157 - TICKETS_HEADER_HEIGHT) * scaleX, 6 * scaleX],
+              extrapolate: 'clamp',
+            }),
+          },
+        ]}
+      >
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -917,6 +955,7 @@ export default function TicketsScreen() {
                 <Text style={[styles.chipText, active && styles.chipTextActive]}>
                   {TICKET_TAB_LABELS[tab]}
                   {tab === 'drafts' ? <Text style={styles.chipCount}>{` (${drafts.length})`}</Text> : null}
+                  {tab === 'myTickets' ? <Text style={styles.chipCount}>{` (${myOpenCount})`}</Text> : null}
                 </Text>
               </TouchableOpacity>
             );
@@ -932,7 +971,7 @@ export default function TicketsScreen() {
         >
           <Icon name="action-filter" size={12 * scaleX} color={selectedTab === 'drafts' ? '#c3cddc' : '#5a759d'} />
         </TouchableOpacity>
-      </View>
+      </Animated.View>
 
       {/* Bottom Navigation */}
       <BottomTabBar />

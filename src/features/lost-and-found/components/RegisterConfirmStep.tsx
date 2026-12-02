@@ -79,7 +79,7 @@ export function RegisterConfirmStep({
     <View style={styles.card}>
       <View style={styles.top}>
         <View style={styles.topText}>
-          <Text style={styles.title} numberOfLines={2}>
+          <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
             {title || 'Lost item'}
           </Text>
           <View style={styles.whenRow}>

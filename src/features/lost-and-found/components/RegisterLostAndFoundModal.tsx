@@ -219,12 +219,14 @@ export default function RegisterLostAndFoundModal({
   const { session } = useAuth();
   const currentUserId = session?.user?.id ?? null;
   /*
-   * Housekeeping line staff (room attendants, porters, laundry, public area —
-   * no lost_and_found.read_all) register items as themselves: Found by and
-   * Registered by are fixed to them, no picker (client change, 2026-10-26;
-   * enforced by migration 20261026260000).
+   * Everyone but management registers items as themselves: Found by,
+   * Registered by and Stored by are fixed to them, no picker (client,
+   * 2026-10-26 for housekeeping line staff; 2026-11-28 "extends to all
+   * non-management staff"). Management holds lost_and_found.register_others;
+   * the database enforces the same (migration 20261128120000). Seeing every
+   * item (read_all) is a separate right — Front Office keeps it.
    */
-  const peopleLocked = !usePermissions().can(PERMISSIONS.LOST_AND_FOUND_READ_ALL);
+  const peopleLocked = !usePermissions().can(PERMISSIONS.LOST_AND_FOUND_REGISTER_OTHERS);
   const sessionProfile = session?.user?.user_metadata as
     | { full_name?: string; name?: string; avatar_url?: string }
     | undefined;
@@ -295,9 +297,12 @@ export default function RegisterLostAndFoundModal({
       }
       setTitle(draft.title);
       setNotes(draft.notes);
-      if (draft.foundedBy) setFoundedBy(draft.foundedBy);
-      if (draft.registeredBy) setRegisteredBy(draft.registeredBy);
-      if (draft.storedBy) setStoredBy(draft.storedBy);
+      // Line staff are always themselves: a draft never brings back anyone else.
+      if (!peopleLocked) {
+        if (draft.foundedBy) setFoundedBy(draft.foundedBy);
+        if (draft.registeredBy) setRegisteredBy(draft.registeredBy);
+        if (draft.storedBy) setStoredBy(draft.storedBy);
+      }
       setStatus(draft.status as StatusOption);
       setStoredLocation(draft.storedLocation as StoredLocationOption);
       setPictures(draft.pictures);
@@ -338,7 +343,8 @@ export default function RegisterLostAndFoundModal({
   // Loaded the first time the sheet opens: it is always mounted, and fetching
   // on mount downloaded every user on each visit to Lost & Found.
   useEffect(() => {
-    if (!visible || staff.length > 0) return;
+    // Line staff never pick anyone, so the hotel's staff list is not loaded for them.
+    if (!visible || staff.length > 0 || peopleLocked) return;
     let cancelled = false;
     fetchStaffFromSupabase()
       .then((rows) => {
@@ -348,7 +354,7 @@ export default function RegisterLostAndFoundModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, staff.length]);
+  }, [visible, staff.length, peopleLocked]);
 
   /*
    * Room Detail's "register a found item" entry passes the room it was opened
@@ -729,10 +735,18 @@ export default function RegisterLostAndFoundModal({
     }
   };
 
+  /*
+   * Room attendants and other line staff (no lost_and_found.read_all) see only
+   * themselves in every person row — no picker, no Edit, whatever state or a
+   * draft holds (client, 2026-11-28: "they should ONLY see themselves; there
+   * should not be a dropdown to select others"). The database enforces the
+   * same on insert (migration 20261026260000).
+   */
+  const lockedTo = peopleLocked ? currentUserId ?? '' : null;
   const personFor: Record<PersonField, { id: string; set: (id: string) => void; title: string }> = {
-    found: { id: foundedBy, set: setFoundedBy, title: 'Found by' },
-    registered: { id: registeredBy, set: setRegisteredBy, title: 'Registered by' },
-    stored: { id: storedBy, set: setStoredBy, title: 'Stored by' },
+    found: { id: lockedTo ?? foundedBy, set: setFoundedBy, title: 'Found by' },
+    registered: { id: lockedTo ?? registeredBy, set: setRegisteredBy, title: 'Registered by' },
+    stored: { id: lockedTo ?? storedBy, set: setStoredBy, title: 'Stored by' },
   };
   const togglePicker = (field: PersonField) => setOpenPicker((open) => (open === field ? null : field));
   const pickPerson = (field: PersonField, id: string) => {

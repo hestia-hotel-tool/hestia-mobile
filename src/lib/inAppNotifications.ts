@@ -33,6 +33,10 @@ export const TASK_NOTIFICATION_TYPES = [
   'room_return_due',
   'room_return_overdue',
   'ticket_assigned',
+  // Staff registered a lost & found item: their superiors (migration 20261202090000).
+  'lost_found_registered',
+  // Taken off a ticket — unassigned or reassigned (migration 20261128090000).
+  'ticket_unassigned',
   'ticket_tag',
   // Engineering checklist (Figma 4783:2223): to the leads.
   'checklist_submitted',

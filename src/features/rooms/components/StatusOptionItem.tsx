@@ -50,7 +50,8 @@ export default function StatusOptionItem({
       <View style={[styles.iconContainer, { backgroundColor: circleColor }]}>
         <Icon name={iconName} size={glyphHeight * scaleX} color={glyphColor} />
       </View>
-      <Text style={styles.label} numberOfLines={2}>
+      {/* One line always (client, 2026-11-26): shrinks a little rather than wrap. */}
+      <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
         {label}
       </Text>
     </TouchableOpacity>
@@ -82,5 +83,6 @@ const styles = StyleSheet.create({
     color: '#000000',
     textAlign: 'center',
     lineHeight: 15 * scaleX,
+    paddingHorizontal: 2 * scaleX,
   },
 });

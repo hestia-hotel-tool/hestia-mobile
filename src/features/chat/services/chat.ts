@@ -888,6 +888,8 @@ export type Announcement = {
   roomId?: string;
   /** Ticket tasks only: the ticket it is about. */
   ticketId?: string;
+  /** A lost & found item the notice is about (lost_found_registered). */
+  lostAndFoundId?: string;
   /** The attendant it is about, when the notification records one (cleaned, overdue…). */
   attendantId?: string;
   /** Rooms back in the pool: the shift they were on, and which rooms. */
@@ -912,6 +914,7 @@ type AnnouncementRow = {
     senderId?: string;
     roomId?: string;
     ticketId?: string;
+    lostAndFoundId?: string;
     attendantId?: string;
     shift?: string;
     roomIds?: string[];
@@ -939,6 +942,7 @@ async function toAnnouncements(rows: AnnouncementRow[]): Promise<Announcement[]>
       senderAvatar: sender?.avatar_url ?? null,
       roomId: r.data?.roomId ?? undefined,
       ticketId: r.data?.ticketId ?? undefined,
+      lostAndFoundId: r.data?.lostAndFoundId ?? undefined,
       attendantId: r.data?.attendantId ?? undefined,
       shift: r.data?.shift ?? undefined,
       roomIds: Array.isArray(r.data?.roomIds) ? r.data.roomIds : undefined,

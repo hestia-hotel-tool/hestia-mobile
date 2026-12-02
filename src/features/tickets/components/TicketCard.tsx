@@ -9,6 +9,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { scaleX } from '@/utils/responsive';
 import { formatDueAtCalendarLabel } from '@/utils/ticketDue';
 import { departmentGlyphHeight, departmentIconName } from '@/lib/departments';
+import { measureAnchor, type AnchorRect } from '@/components/assignment/useAssigneeMenu';
 import type { TicketData, TicketStatus } from '../types/tickets.types';
 
 export type TicketStatusAnchorLayout = { x: number; y: number; width: number; height: number };
@@ -21,8 +22,11 @@ export interface TicketCardProps {
    * opens its status popover there). Without it the pill is part of the card.
    */
   onStatusPress?: (anchor?: TicketStatusAnchorLayout) => void;
-  /** The tagged person was tapped (reassign). Without it they are part of the card. */
-  onAssigneePress?: () => void;
+  /**
+   * The person pill was tapped, with where it is on screen (the shared
+   * assignee menu hangs under it). Without it they are part of the card.
+   */
+  onAssigneePress?: (anchor: AnchorRect | null) => void;
   /**
    * This person may not assign it: the pill reads "Unassigned" instead of
    * "Assign Ticket", but still takes the tap (it says who can), so the tap
@@ -61,6 +65,7 @@ export default function TicketCard({ ticket, onPress, onStatusPress, onAssigneeP
   /** The photo viewer is open (all the ticket's photos, swipe between them). */
   const [viewerOpen, setViewerOpen] = useState(false);
   const statusRef = useRef<View>(null);
+  const assigneeRef = useRef<View>(null);
   const departmentIcon: IconName | null = departmentIconName(ticket.category);
   const priority = PRIORITY[ticket.priority ?? 'medium'];
   const status = STATUS[ticket.status] ?? STATUS.unsolved;
@@ -143,10 +148,14 @@ export default function TicketCard({ ticket, onPress, onStatusPress, onAssigneeP
 
       {/* Footer — who has it, then the status (4799:658 / 4799:200, 4799:648) */}
       <View style={[styles.footer, !description && styles.footerTight]}>
+        <View ref={assigneeRef} collapsable={false} style={styles.assigneeAnchor}>
         <TouchableOpacity
           style={styles.assignee}
           disabled={!onAssigneePress}
-          onPress={onAssigneePress}
+          onPress={() => {
+            if (!onAssigneePress) return;
+            void measureAnchor(assigneeRef).then(onAssigneePress);
+          }}
           activeOpacity={0.7}
           accessibilityRole={onAssigneePress ? 'button' : undefined}
           accessibilityLabel={assignee ? `Assigned to ${assignee.name}` : onAssigneePress && !assigneeLocked ? 'Assign ticket' : 'Not assigned'}
@@ -174,6 +183,7 @@ export default function TicketCard({ ticket, onPress, onStatusPress, onAssigneeP
             <Text style={[styles.assignLabel, styles.unassigned]}>Unassigned</Text>
           )}
         </TouchableOpacity>
+        </View>
 
         <View ref={statusRef} collapsable={false} style={[styles.statusPill, { backgroundColor: status.color }]}>
           <TouchableOpacity
@@ -351,6 +361,8 @@ const styles = StyleSheet.create({
     paddingLeft: 9 * scaleX,
     paddingRight: 10 * scaleX,
   },
+  /** Holds the ref the assignee menu measures; no layout of its own. */
+  assigneeAnchor: {},
   assigneeText: { flexShrink: 1, marginLeft: 5 * scaleX },
   assigneeName: {
     fontSize: 13 * scaleX,

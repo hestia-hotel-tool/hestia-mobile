@@ -112,7 +112,14 @@ export default function TaskDetailScreen() {
             } as never),
         }
       : item && meta
-      ? meta.target === 'tickets'
+      ? meta.target === 'lost_and_found'
+        ? item.lostAndFoundId
+          ? {
+              label: 'View item',
+              go: () => router.push({ pathname: '/lost-and-found/[id]', params: { id: item.lostAndFoundId! } }),
+            }
+          : { label: 'View Lost & Found', go: () => router.navigate('/(tabs)/(lost_and_found)' as never) }
+        : meta.target === 'tickets'
         ? item.ticketId
           ? {
               label: 'View ticket',
