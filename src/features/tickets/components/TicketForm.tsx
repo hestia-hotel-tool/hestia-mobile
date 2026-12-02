@@ -20,10 +20,10 @@ import type { User } from '@/types';
 import TicketStaffSelectorModal from './TicketStaffSelectorModal';
 import UrgencyPicker, { urgencyToTicketPriority, type TicketUrgency } from './UrgencyPicker';
 import { TicketCreateModeToggle, type TicketCreateMode } from './TicketCreateModeToggle';
-import { DepartmentDropdown } from '@/components/ui/DepartmentDropdown';
 import { createTicket, draftTicketWithAI } from '../services/tickets';
 import {
   getDepartments,
+  departmentGlyphHeight,
   departmentIconName,
   sortDepartmentsByDisplayOrder,
 } from '@/lib/departments';
@@ -492,22 +492,51 @@ export default function TicketForm({
       {/* 4844:68 — how the ticket is made: by hand, or drafted by AI. */}
       <TicketCreateModeToggle mode={mode} onChange={setMode} style={styles.modeToggle} />
 
-      {/* 4649:239 — the department as a dropdown: the pale red disc, its name, the chevron.
+      {/* Department — every department as a pink disc with its own icon, four
+          to a row, in a white card (Figma 589:514, 4645:496); the chosen one
+          fills red. Back from the dropdown (client, 2026-12-02: "revert to the
+          row/column display as we had before, with the icon for each").
           In AI mode the AI picks it, so it shows once the draft is in. */}
       {mode === 'manual' ? (
       <View style={styles.departmentSection}>
         <Text style={styles.selectDepartmentLabel}>Select Department</Text>
-        {departmentsLoading ? (
-          <ActivityIndicator color={INK} style={styles.departmentGridLoading} />
-        ) : (
-          <DepartmentDropdown
-            departments={departments}
-            activeId={selectedDepartmentId}
-            onSelect={setSelectedDepartmentId}
-            tone="red"
-            height={70}
-          />
-        )}
+        <View style={styles.departmentGrid}>
+          {departmentsLoading ? (
+            <ActivityIndicator color={INK} style={styles.departmentGridLoading} />
+          ) : (
+            departments.map((dept) => {
+              const chosen = dept.id === selectedDepartmentId;
+              return (
+                <TouchableOpacity
+                  key={dept.id}
+                  style={styles.departmentCell}
+                  onPress={() => setSelectedDepartmentId(dept.id)}
+                  activeOpacity={0.7}
+                  accessibilityRole="radio"
+                  accessibilityLabel={dept.name}
+                  accessibilityState={{ selected: chosen }}
+                >
+                  <View style={[styles.departmentDisc, chosen && styles.departmentDiscChosen]}>
+                    {dept.iconName ? (
+                      <Icon
+                        name={dept.iconName}
+                        size={departmentGlyphHeight(dept.iconName) * scaleX}
+                        color={chosen ? '#ffffff' : DEPT_RED}
+                      />
+                    ) : null}
+                  </View>
+                  <Text
+                    style={[styles.departmentLabel, chosen && styles.departmentLabelChosen]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    {dept.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })
+          )}
+        </View>
       </View>
       ) : null}
 
@@ -736,6 +765,9 @@ const card = {
   borderRadius: 12 * scaleX,
 } as const;
 
+/** A ticket department's mark: pale red disc, red glyph; red disc, white glyph once chosen. */
+const DEPT_RED = '#f92424';
+
 const styles = StyleSheet.create({
   formContainer: {
     width: '100%',
@@ -772,8 +804,45 @@ const styles = StyleSheet.create({
     color: '#000000',
     marginBottom: 12 * scaleX,
   },
+  departmentGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 29 * scaleX,
+    paddingVertical: 28 * scaleX,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e1e1e1',
+    borderRadius: 8 * scaleX,
+  },
   departmentGridLoading: {
-    paddingVertical: 24 * scaleX,
+    flex: 1,
+    paddingVertical: 40 * scaleX,
+  },
+  departmentCell: {
+    width: '25%',
+    alignItems: 'center',
+    paddingHorizontal: 2 * scaleX,
+  },
+  departmentDisc: {
+    width: 55.5 * scaleX,
+    height: 55.5 * scaleX,
+    borderRadius: 28 * scaleX,
+    backgroundColor: '#ffebeb',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  departmentDiscChosen: {
+    backgroundColor: DEPT_RED,
+  },
+  departmentLabel: {
+    marginTop: 11 * scaleX,
+    fontSize: 14 * scaleX,
+    fontFamily: typography.fontFamily.secondary,
+    fontWeight: '300',
+    color: '#000000',
+  },
+  departmentLabelChosen: {
+    fontWeight: '600',
   },
 
   /* 4649:471 — #F9FAFC, rounded on top, 18 under the department card. */
