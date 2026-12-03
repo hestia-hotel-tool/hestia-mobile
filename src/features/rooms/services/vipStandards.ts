@@ -24,8 +24,13 @@ export type VipStandardPhoto = {
   id: string;
   category: VipStandardCategory;
   url: string;
+  /** How to prepare what the photo shows; required (migration 20261203090000). */
+  description: string;
   sortOrder: number;
 };
+
+/** As the database allows. */
+export const VIP_DESCRIPTION_MAX = 500;
 
 // Cast: the generated types predate vip_room_standards.
 const db = supabase as unknown as {
@@ -37,14 +42,26 @@ const db = supabase as unknown as {
 export async function fetchVipStandards(tier: VipTierLevel): Promise<VipStandardPhoto[]> {
   const { data, error } = await db
     .from('vip_room_standards')
-    .select('id, category, photo_url, sort_order')
+    .select('*')
     .eq('tier', tier)
     .order('sort_order', { ascending: true })
     .order('created_at', { ascending: true });
   if (error) throw new Error(error.message || 'The room standards could not be loaded.');
-  return ((data ?? []) as { id: string; category: VipStandardCategory; photo_url: string; sort_order: number }[]).map(
-    (r) => ({ id: r.id, category: r.category, url: r.photo_url, sortOrder: r.sort_order })
-  );
+  return (
+    (data ?? []) as {
+      id: string;
+      category: VipStandardCategory;
+      photo_url: string;
+      description?: string | null;
+      sort_order: number;
+    }[]
+  ).map((r) => ({
+    id: r.id,
+    category: r.category,
+    url: r.photo_url,
+    description: r.description ?? '',
+    sortOrder: r.sort_order,
+  }));
 }
 
 /** May the signed-in person add or remove standard photos? */
@@ -54,18 +71,39 @@ export async function canEditVipStandards(): Promise<boolean> {
   return data === true;
 }
 
-/** Upload photos from the device and add them to a tier's category, after any already there. */
+/** Upload photos, each with its description, and add them to a tier's category after any already there. */
 export async function addVipStandardPhotos(
   tier: VipTierLevel,
   category: VipStandardCategory,
-  localUris: string[],
+  photos: { uri: string; description: string }[],
   after: number
 ): Promise<void> {
-  if (localUris.length === 0) return;
-  const urls = await uploadRoomActionPhotos(localUris);
-  const rows = urls.map((url, i) => ({ tier, category, photo_url: url, sort_order: after + i + 1 }));
+  if (photos.length === 0) return;
+  // Checked before uploading, so a refused photo leaves nothing in storage.
+  if (photos.some((p) => !p.description.trim())) throw new Error('Every photo needs a description.');
+  const urls = await uploadRoomActionPhotos(photos.map((p) => p.uri));
+  if (urls.length !== photos.length) throw new Error('Some photos could not be uploaded. Please try again.');
+  const rows = urls.map((url, i) => ({
+    tier,
+    category,
+    photo_url: url,
+    description: photos[i].description.trim(),
+    sort_order: after + i + 1,
+  }));
   const { error } = await db.from('vip_room_standards').insert(rows);
   if (error) throw new Error(error.message || 'The photos could not be added.');
+}
+
+/** Reword a photo's description. */
+export async function updateVipStandardDescription(id: string, description: string): Promise<void> {
+  const { data, error } = await db
+    .from('vip_room_standards')
+    .update({ description: description.trim() })
+    .eq('id', id)
+    .select('id');
+  if (error) throw new Error(error.message || 'The description could not be saved.');
+  // RLS hides the row from anyone who may not change it: no error, nothing saved.
+  if (!data?.length) throw new Error('Only the hotel’s named managers can change this.');
 }
 
 /** Take a photo out of the standard. */

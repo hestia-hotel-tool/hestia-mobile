@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   Platform,
   Pressable as RNPressable,
@@ -16,13 +15,9 @@ import { typography } from '@/theme';
 import { vipTierLabel, type VipTier } from '@/domain/vip';
 import { useToast } from '@/contexts/ToastContext';
 import { PhotoViewer } from '@/components/media/PhotoViewer';
-import { choosePhotoSource, pickPhotos } from '@/components/media/photoPicker';
 import {
   VIP_STANDARD_CATEGORIES,
-  addVipStandardPhotos,
-  canEditVipStandards,
   fetchVipStandards,
-  removeVipStandardPhoto,
   type VipStandardCategory,
   type VipStandardPhoto,
 } from '../../services/vipStandards';
@@ -52,7 +47,6 @@ export type VipInfoPopoverProps = {
 const TAIL = { width: cardPx(37.82), height: cardPx(13.54) };
 /** Clear of the ⓘ above it. */
 const GAP = cardPx(4);
-const QUESTION = 'What are the VIP guest requirements?';
 
 /**
  * A lighter backdrop than the status popover's (client, 2026-11-06): the list
@@ -86,10 +80,10 @@ export const VIP_POPOVER_SPACE = GAP + TAIL.height + cardPx(461) + cardPx(12);
  *   ▢ ▢ ▢
  *   ▢ ▢ ▢                                 the tier's photos for that tab
  *
- * Photos are the hotel's, per tier (vip_room_standards). Stella and Henry —
- * the people the hotel names — also get an Upload tile and remove a photo
- * with a long press; everyone else, on a tab with no photos, is told to
- * prepare it to the usual standard they know.
+ * Photos are the hotel's, per tier (vip_room_standards). Tapping one opens it
+ * with its description below. View only: they are added and removed in
+ * Settings › VIP room standards (client, 2026-12-03). A tab with no photos
+ * tells staff to prepare it to the usual standard they know.
  *
  * Everything behind is blurred except the screen's header and the tapped
  * card's strip above the panel, so it stays clear which guest this is about.
@@ -237,9 +231,7 @@ function VipRoomStandard({
   const level = tier.tier;
   const [category, setCategory] = useState<VipStandardCategory>('bed');
   // Loaded per tier; `loaded.tier` says which, so a different tier reads as loading.
-  const [loaded, setLoaded] = useState<{ tier: number; photos: VipStandardPhoto[]; canEdit: boolean } | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState<{ tier: number; photos: VipStandardPhoto[] } | null>(null);
   const [viewer, setViewer] = useState<{ start: number } | null>(null);
 
   // Back to Bed each time it opens.
@@ -253,75 +245,27 @@ function VipRoomStandard({
   useEffect(() => {
     if (!visible) return;
     let cancelled = false;
-    Promise.all([fetchVipStandards(level), canEditVipStandards()])
-      .then(([photos, canEdit]) => {
-        if (!cancelled) setLoaded({ tier: level, photos, canEdit });
+    fetchVipStandards(level)
+      .then((photos) => {
+        if (!cancelled) setLoaded({ tier: level, photos });
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        setLoaded({ tier: level, photos: [], canEdit: false });
+        setLoaded({ tier: level, photos: [] });
         toast.show(e instanceof Error ? e.message : 'Please try again.', { type: 'error', title: 'Standards not loaded' });
       });
     return () => {
       cancelled = true;
     };
-  }, [visible, level, reloadKey, toast]);
+  }, [visible, level, toast]);
 
   const ready = loaded?.tier === level;
-  const canEdit = ready && loaded.canEdit;
   const photos = useMemo(
     () => (ready ? loaded.photos.filter((p) => p.category === category) : []),
     [ready, loaded, category]
   );
   const categoryLabel = VIP_STANDARD_CATEGORIES.find((c) => c.key === category)?.label ?? '';
   const tile = Math.floor((gridWidth - 2 * GRID_GAP) / 3);
-
-  const upload = useCallback(() => {
-    choosePhotoSource((source) => {
-      void (async () => {
-        const picked = await pickPhotos(source, 10);
-        if ('error' in picked) {
-          toast.show(picked.error, { type: 'error', title: 'No photo added' });
-          return;
-        }
-        if (picked.uris.length === 0) return;
-        setBusy(true);
-        try {
-          const last = photos.reduce((m, p) => Math.max(m, p.sortOrder), 0);
-          await addVipStandardPhotos(level, category, picked.uris, last);
-          toast.show(
-            `${picked.uris.length === 1 ? 'Photo' : `${picked.uris.length} photos`} added to ${vipTierLabel(level)} · ${categoryLabel}.`,
-            { type: 'success', title: 'Standard updated' }
-          );
-          setReloadKey((k) => k + 1);
-        } catch (e) {
-          toast.show(e instanceof Error ? e.message : 'Please try again.', { type: 'error', title: 'Not uploaded' });
-        } finally {
-          setBusy(false);
-        }
-      })();
-    }, `Add to ${vipTierLabel(level)} · ${categoryLabel}`);
-  }, [photos, level, category, categoryLabel, toast]);
-
-  const remove = useCallback(
-    (photo: VipStandardPhoto) => {
-      Alert.alert('Remove this photo?', `It will no longer show as the ${vipTierLabel(level)} ${categoryLabel} standard.`, [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: () => {
-            void removeVipStandardPhoto(photo.id)
-              .then(() => setReloadKey((k) => k + 1))
-              .catch((e: unknown) =>
-                toast.show(e instanceof Error ? e.message : 'Please try again.', { type: 'error', title: 'Not removed' })
-              );
-          },
-        },
-      ]);
-    },
-    [level, categoryLabel, toast]
-  );
 
   return (
     <View>
@@ -402,7 +346,7 @@ function VipRoomStandard({
           <View className="flex-1 items-center justify-center">
             <ActivityIndicator color={BRAND} />
           </View>
-        ) : photos.length === 0 && !canEdit ? (
+        ) : photos.length === 0 ? (
           <View
             className="flex-1 items-center justify-center"
             style={{ borderRadius: cardPx(12), backgroundColor: '#f1f6fc', paddingHorizontal: cardPx(24) }}
@@ -428,11 +372,9 @@ function VipRoomStandard({
                 <RNPressable
                   key={photo.id}
                   onPress={() => setViewer({ start: index })}
-                  onLongPress={canEdit ? () => remove(photo) : undefined}
-                  delayLongPress={350}
                   accessibilityRole="imagebutton"
                   accessibilityLabel={`${categoryLabel} standard photo ${index + 1} of ${photos.length}`}
-                  accessibilityHint={canEdit ? 'Long press to remove' : undefined}
+                  accessibilityHint="Opens the photo with its description"
                 >
                   <Image
                     source={{ uri: photo.url }}
@@ -441,45 +383,6 @@ function VipRoomStandard({
                   />
                 </RNPressable>
               ))}
-              {canEdit ? (
-                <RNPressable
-                  onPress={upload}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Upload a ${categoryLabel} photo for ${vipTierLabel(level)}`}
-                  style={({ pressed }) => ({
-                    width: tile,
-                    height: tile,
-                    borderRadius: cardPx(8),
-                    borderWidth: 1.5,
-                    borderStyle: 'dashed',
-                    borderColor: BRAND,
-                    backgroundColor: '#f1f6fc',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    opacity: pressed || busy ? 0.6 : 1,
-                  })}
-                >
-                  {busy ? (
-                    <ActivityIndicator color={BRAND} />
-                  ) : (
-                    <>
-                      <Icon name="action-plus" size={cardPx(22)} color={BRAND} />
-                      <Text
-                        style={{
-                          marginTop: cardPx(8),
-                          fontFamily: typography.fontFamily.primary,
-                          fontSize: cardPx(13),
-                          fontWeight: '700',
-                          color: BRAND,
-                        }}
-                      >
-                        Upload photo
-                      </Text>
-                    </>
-                  )}
-                </RNPressable>
-              ) : null}
             </View>
           </ScrollView>
         )}
@@ -489,6 +392,7 @@ function VipRoomStandard({
         <PhotoViewer
           key={viewer.start}
           photos={photos.map((p) => p.url)}
+          captions={photos.map((p) => p.description)}
           startIndex={viewer.start}
           visible
           onClose={() => setViewer(null)}
@@ -499,4 +403,3 @@ function VipRoomStandard({
 }
 
 export default VipInfoPopover;
-export { QUESTION as VIP_ASSISTANT_QUESTION };
