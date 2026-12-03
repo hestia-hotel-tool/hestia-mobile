@@ -19,6 +19,7 @@ import { typography } from '@/theme';
 import type { User } from '@/types';
 import TicketStaffSelectorModal from './TicketStaffSelectorModal';
 import UrgencyPicker, { urgencyToTicketPriority, type TicketUrgency } from './UrgencyPicker';
+import { frequentCasesFor, isFrequentCase } from '../constants/frequentCases';
 import { TicketCreateModeToggle, type TicketCreateMode } from './TicketCreateModeToggle';
 import { createTicket, draftTicketWithAI } from '../services/tickets';
 import {
@@ -38,14 +39,6 @@ const scaleX = SCREEN_WIDTH / DESIGN_WIDTH;
 const TWO_COL_GAP = 12 * scaleX;
 
 type Priority = TicketUrgency;
-
-const FREQUENT_CASES = [
-  'Broken Shower',
-  'Shower Drain Clogged',
-  'Toilet Not Flushing Properly',
-  'HVAC / Climate Control',
-  'Furniture & Fixtures',
-];
 
 /**
  * Laundry's tickets are one of two jobs, not a fault (client, 2026-11-28:
@@ -255,17 +248,22 @@ export default function TicketForm({
   const isLaundry = isLaundryDepartment(selectedDepartmentName);
   const [laundryOpen, setLaundryOpen] = useState(false);
   const laundryChoice = (LAUNDRY_ACTIONS as readonly string[]).includes(ticketName) ? ticketName : null;
+  const frequentCases = frequentCasesFor(selectedDepartmentName);
   /*
-   * Crossing into or out of Laundry: a fault name means nothing to Laundry and
-   * "Pick Up" means nothing elsewhere, so the name starts over. Within the
-   * same kind it is kept. Compared during render (no effect): the department
-   * last seen is held in state.
+   * Another department: a case picked from the last one's list ("Broken
+   * Shower", "Pick Up") means nothing here, so the name starts over. A typed
+   * name is kept, except by Laundry, which takes only its two choices.
+   * Compared during render (no effect): the department last seen is in state.
    */
-  const [laundrySeen, setLaundrySeen] = useState(isLaundry);
-  if (laundrySeen !== isLaundry) {
-    setLaundrySeen(isLaundry);
+  const [departmentSeen, setDepartmentSeen] = useState(selectedDepartmentName);
+  if (departmentSeen !== selectedDepartmentName) {
+    setDepartmentSeen(selectedDepartmentName);
     setLaundryOpen(isLaundry);
-    if (isLaundry ? !laundryChoice : !!laundryChoice) setTicketName('');
+    const keep = isLaundry
+      ? !!laundryChoice
+      : frequentCases.includes(ticketName) || (!isFrequentCase(ticketName) && !laundryChoice);
+    // A stray space would hide the new department's example text.
+    if (!keep || !ticketName.trim()) setTicketName('');
   }
 
   // The camera, or several at once from the library — up to MAX_PHOTOS in all.
@@ -625,8 +623,10 @@ export default function TicketForm({
       <Text style={styles.nameHeading}>Whats the Issue?</Text>
       <View style={styles.pinkBox}>
         <TextInput
+          // Remounted per department: iOS can keep the old (or no) placeholder otherwise.
+          key={selectedDepartmentName ?? 'none'}
           style={styles.nameInput}
-          placeholder="Broken Shower"
+          placeholder={frequentCases[0] ?? 'Name the issue'}
           placeholderTextColor={PLACEHOLDER}
           value={ticketName}
           onChangeText={setTicketName}
@@ -634,9 +634,9 @@ export default function TicketForm({
         />
       </View>
 
-      <Text style={styles.frequentCasesTitle}>Frequent Cases</Text>
+      {frequentCases.length > 0 ? <Text style={styles.frequentCasesTitle}>Frequent Cases</Text> : null}
       <View style={styles.frequentCases}>
-        {FREQUENT_CASES.map((caseItem) => {
+        {frequentCases.map((caseItem) => {
           const isSelected = ticketName === caseItem;
           return (
             <TouchableOpacity
