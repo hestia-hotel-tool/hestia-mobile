@@ -19,8 +19,8 @@ import { Icon } from '@/components/Icon';
 import { AddPhotosField } from '@/components/media/AddPhotosField';
 import { MAX_PHOTOS, choosePhotoSource, pickPhotos, type PhotoSource } from '@/components/media/photoPicker';
 import { DESIGN_WIDTH } from '@/utils/responsive';
-import { SEND_BACK_REASONS } from '../utils/roomStatusMachine';
 import { uploadRoomActionPhotos } from '../services/cleaningReports';
+import { useHousekeepingLists } from '../hooks/useHousekeepingLists';
 
 /** What the sheet hands back: the reason for `room_action`, and uploaded photo URLs. */
 export type SendBackResult = { reason: string; photoUrls: string[] };
@@ -55,6 +55,7 @@ function SendBackSheet({
   onCancel,
   onSubmit,
 }: SendBackOptions & { onCancel: () => void; onSubmit: (result: SendBackResult) => void }) {
+  const lists = useHousekeepingLists();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const s = (n: number) => (n * width) / DESIGN_WIDTH;
@@ -127,7 +128,7 @@ function SendBackSheet({
             <View style={[styles.divider, { marginVertical: s(16) }]} />
 
             <Text style={[styles.label, { fontSize: s(15) }]}>Reason</Text>
-            {SEND_BACK_REASONS.map((reason) => {
+            {lists.sendBack.map((reason) => {
               const checked = selected === reason;
               return (
                 <TouchableOpacity

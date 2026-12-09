@@ -14,11 +14,11 @@ import {
   type RoomInspection,
 } from '../../services/roomInspection';
 import { askReason } from '../../utils/askReason';
-import { OVERRIDE_REASONS } from '../../utils/roomStatusMachine';
 import InspectionIssueSheet from './InspectionIssueSheet';
 import InspectionCategoryChips, { inspectionCategories, inspectionItemsIn } from './InspectionCategoryChips';
 import InspectionItemRow from './InspectionItemRow';
 import InspectionTicketsPanel from './InspectionTicketsPanel';
+import { useHousekeepingLists } from '../../hooks/useHousekeepingLists';
 
 export type InspectionSectionProps = {
   roomId: string;
@@ -54,6 +54,7 @@ export default function InspectionSection({
   roundChecked,
   onRoundChanged,
 }: InspectionSectionProps) {
+  const lists = useHousekeepingLists();
   const toast = useToast();
   const messageModal = useMessageModal();
   const scrollRef = useRef<ScrollView>(null);
@@ -120,7 +121,7 @@ export default function InspectionSection({
         messageModal,
         'Submit for the technician?',
         `Room ${roomNumber} is another technician's. Say why you are submitting it.`,
-        OVERRIDE_REASONS
+        lists.override
       );
       if (!reason) return;
     }

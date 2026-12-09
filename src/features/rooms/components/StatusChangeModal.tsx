@@ -22,7 +22,8 @@ import { DEPARTMENT_STATUS_APPEARANCE } from '../constants/departmentStatus';
 import type { DepartmentRoundAction } from '../services/roomActions';
 import FlagToggle from './FlagToggle';
 import StatusPopover, { type PopoverAnchor } from './StatusPopover';
-import RoomChecklistPanel, { type ChecklistItem } from './RoomChecklistPanel';
+import RoomChecklistPanel from './RoomChecklistPanel';
+import { useHousekeepingLists } from '../hooks/useHousekeepingLists';
 import type { CleaningReport } from '../services/cleaningReports';
 import type { ResolvedOption, RoomAction } from '../utils/roomStatusMachine';
 
@@ -206,31 +207,7 @@ const CLEAN_CHECKLIST_HEIGHT = 553;
 // Figma 2702-1025: four checks, the card about 660 tall.
 const INSPECTION_CHECKLIST_HEIGHT = 660;
 
-/** Figma 2702-1025 — what a supervisor confirms before marking a room Inspected. */
-const INSPECTION_CHECKLIST_ITEMS: readonly ChecklistItem[] = [
-  { id: 'dust', iconName: 'checklist-dust', label: 'No visible dust on surfaces, lamps, TV, or frames' },
-  { id: 'bed', iconName: 'checklist-bed', label: 'Bed made to hotel standard' },
-  { id: 'curtains', iconName: 'checklist-curtains', label: 'Curtains/blinds properly arranged' },
-  { id: 'minibar', iconName: 'checklist-minibar', label: 'Items in the mini bar checked and replaced' },
-];
-
-/**
- * A room cannot be marked clean on the attendant's word alone — these have to
- * be confirmed first. Figma 2584:1276 shows the inspection list; the cleaning
- * list is the shorter one the product already defined.
- */
-const CLEAN_CHECKLIST_ITEMS: readonly ChecklistItem[] = [
-  {
-    id: 'curtains',
-    iconName: 'checklist-curtains',
-    label: 'Curtains/blinds properly arranged',
-  },
-  {
-    id: 'minibar',
-    iconName: 'checklist-minibar',
-    label: 'Items in the mini bar checked and replaced',
-  },
-];
+/* The checklists themselves are the hotel's (useHousekeepingLists): Settings in the back office. */
 
 interface StatusChangeModalProps {
   visible: boolean;
@@ -343,6 +320,7 @@ export default function StatusChangeModal({
   canSetPromise = true,
   engineering,
 }: StatusChangeModalProps) {
+  const lists = useHousekeepingLists();
   /*
    * Choosing "Cleaned" turns this card into the clean checklist rather than
    * handing off to a second modal. The old flow closed this popover and opened
@@ -457,7 +435,7 @@ export default function StatusChangeModal({
             title="Inspection Checklist"
             accentColor={colors.status.inspected}
             thumbIcon="status-approved"
-            items={INSPECTION_CHECKLIST_ITEMS}
+            items={lists.inspection}
             onComplete={(report) =>
               dismiss(() => onInspectComplete?.({ ...report, kind: 'inspection' }))
             }
@@ -467,7 +445,7 @@ export default function StatusChangeModal({
           <RoomChecklistPanel
             title="Clean Checklist"
             accentColor={colors.status.cleaned}
-            items={CLEAN_CHECKLIST_ITEMS}
+            items={lists.clean}
             onComplete={(report) =>
               dismiss(() => (onCleanComplete ? onCleanComplete(report) : onStatusSelect('Cleaned')))
             }

@@ -44,7 +44,7 @@ import { useAssignmentDepartment } from '@/domain/useAssignmentDepartment';
 import { DEPARTMENT_STATUS_APPEARANCE } from '../constants/departmentStatus';
 import { runRoomDepartmentAction, type DepartmentRoundAction } from '../services/roomActions';
 import { useSendBackSheet } from '../components/SendBackSheet';
-import { OVERRIDE_REASONS, workStatusAfter } from '../utils/roomStatusMachine';
+import { workStatusAfter } from '../utils/roomStatusMachine';
 import { PERMISSIONS } from '@/domain/rbac';
 import { useMessageModal } from '@/contexts/MessageModalContext';
 import { getRoomNotes, attachReportPhotos, addRoomNote, deleteRoomNote, getRoomDetailsById, fullRoomDetailsToRoomCardData, type FullRoomDetails, type RoomStateUpdate, assignRoomToStaff, unassignRoomsFromStaff } from '../services/rooms';
@@ -56,6 +56,7 @@ import { supabase } from '@/lib/supabase';
 import { invalidateNotificationBadges, markRoomAssignmentNotificationsReadForRoom } from '@/lib/inAppNotifications';
 import { buildFriendlyRoomHistoryMessage, getRoomHistoryEvents, logRoomHistoryEvent } from '../services/roomHistory';
 import { useAssistantScreen, type ScreenFact } from '@features/ai-agent/screenContext';
+import { useHousekeepingLists } from '../hooks/useHousekeepingLists';
 
 type RoomDetailScreenNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
@@ -91,6 +92,7 @@ function formatRegisteredTimestamp(iso?: string | null): string {
 type ServiceBusy = 'dndSet' | 'dndStill' | 'dndCleared' | 'serviceResumed' | 'returnLaterCleared' | 'promiseRemoved' | null;
 
 export default function RoomDetailScreen() {
+  const lists = useHousekeepingLists();
   const navigation = useNavigation<RoomDetailScreenNavigationProp>();
   const route = useRoute();
   const params = route.params as { 
@@ -715,7 +717,7 @@ export default function RoomDetailScreen() {
         messageModal,
         `Act for ${attendant}?`,
         `This is ${attendant}'s step. It is recorded as done for them, and they are told.`,
-        OVERRIDE_REASONS
+        lists.override
       );
       if (!reason) {
         setPendingActivity(null);
@@ -1295,7 +1297,7 @@ export default function RoomDetailScreen() {
         messageModal,
         `Act for ${assignedStaff?.name ?? 'the technician'}?`,
         `This is ${assignedStaff?.name ?? 'the technician'}'s room. It is recorded as done for them, and they are told.`,
-        OVERRIDE_REASONS
+        lists.override
       );
       if (!reason) return;
     }

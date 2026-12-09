@@ -78,7 +78,6 @@ import { useTabBack } from '@/domain/rbac/useTabBack';
 import { useLiveRoomChanges } from '@/hooks/useLiveRoomChanges';
 import { useRoomStatusAccess } from '../hooks/useRoomStatusAccess';
 import { askReason } from '../utils/askReason';
-import { OVERRIDE_REASONS } from '../utils/roomStatusMachine';
 import { useSendBackSheet } from '../components/SendBackSheet';
 import { useMessageModal } from '@/contexts/MessageModalContext';
 import { useToast } from '@/contexts/ToastContext';
@@ -91,6 +90,7 @@ import { ROOMS_LIST_CHROME } from '../constants/roomsListChrome';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/Icon';
 import { RoomListSkeleton } from '../components/roomsList/RoomCardSkeleton';
+import { useHousekeepingLists } from '../hooks/useHousekeepingLists';
 
 /** When user taps a status badge or priority badge on Home. */
 export type CategoryFilterParam = {
@@ -104,6 +104,7 @@ type AllRoomsScreenNavigationProp = BottomTabNavigationProp<MainTabsParamList, '
   NativeStackNavigationProp<RootStackParamList>;
 
 export default function AllRoomsScreen() {
+  const lists = useHousekeepingLists();
   const navigation = useNavigation<AllRoomsScreenNavigationProp>();
   const { session } = useAuth();
   const messageModal = useMessageModal();
@@ -925,7 +926,7 @@ export default function AllRoomsScreen() {
         messageModal,
         `Act for ${technician?.name ?? 'the technician'}?`,
         `This is ${technician?.name ?? 'the technician'}'s room. It is recorded as done for them, and they are told.`,
-        OVERRIDE_REASONS
+        lists.override
       );
       if (!reason) return;
     }
@@ -1115,7 +1116,7 @@ export default function AllRoomsScreen() {
         messageModal,
         `Act for ${attendant}?`,
         `This is ${attendant}'s step. It is recorded as done for them, and they are told.`,
-        OVERRIDE_REASONS
+        lists.override
       );
       if (!reason) return false;
     }
