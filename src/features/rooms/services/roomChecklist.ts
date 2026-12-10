@@ -57,6 +57,8 @@ export type RoomChecklist = {
   items: ChecklistCatalogueItem[];
   /** What was recorded this stay (or, with no guest, in the last day), newest first. */
   submissions: ChecklistSubmission[];
+  /** The hotel's currency, an ISO code ("CHF"); set in the back office (Step 10.16). */
+  currency: string;
 };
 
 // Cast: these RPCs land in 20261014000200; the generated types predate them.
@@ -77,6 +79,7 @@ export async function fetchRoomChecklist(roomId: string): Promise<RoomChecklist>
   if (error) throw new Error(error.message || 'The checklist could not be loaded.');
   const d = (data ?? {}) as Json;
   return {
+    currency: typeof d.currency === 'string' && d.currency ? d.currency : 'CHF',
     me: person(d.me),
     stay: d.stay
       ? {

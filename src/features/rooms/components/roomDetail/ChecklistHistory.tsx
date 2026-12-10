@@ -18,7 +18,15 @@ function formatWhen(iso: string): string {
  * room (or, with no guest, in the last day) — who, when, what — so the next
  * person to open the tab does not count the minibar twice.
  */
-export default function ChecklistHistory({ submissions, hasStay }: { submissions: ChecklistSubmission[]; hasStay: boolean }) {
+export default function ChecklistHistory({
+  submissions,
+  hasStay,
+  currency,
+}: {
+  submissions: ChecklistSubmission[];
+  hasStay: boolean;
+  currency: string;
+}) {
   const { width } = useWindowDimensions();
   const s = (n: number) => (n * width) / DESIGN_WIDTH;
 
@@ -46,7 +54,7 @@ export default function ChecklistHistory({ submissions, hasStay }: { submissions
                 <Text style={[styles.when, { fontSize: s(12) }]}>{formatWhen(sub.reportedAt)}</Text>
               </View>
               {sub.total != null && sub.total > 0 ? (
-                <Text style={[styles.total, { fontSize: s(15) }]}>{formatMoney(sub.total)}</Text>
+                <Text style={[styles.total, { fontSize: s(15) }]}>{formatMoney(sub.total, currency)}</Text>
               ) : null}
             </View>
             {sub.items.map((it) => (

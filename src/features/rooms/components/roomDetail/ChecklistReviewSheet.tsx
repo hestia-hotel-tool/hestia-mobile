@@ -32,8 +32,9 @@ export type ReviewLine = {
 
 const REMARKS_MAX = 500;
 
-export function formatMoney(n: number): string {
-  return n.toFixed(2);
+/** "CHF 4.50": the hotel's currency code, then two decimals (as the back office shows it). */
+export function formatMoney(n: number, currency: string): string {
+  return `${currency} ${n.toFixed(2)}`;
 }
 
 export function formatStayDates(stay: ChecklistStay): string {
@@ -51,6 +52,7 @@ export default function ChecklistReviewSheet({
   roomNumber,
   stay,
   lines,
+  currency,
   submitting,
   error,
   onBack,
@@ -60,6 +62,7 @@ export default function ChecklistReviewSheet({
   roomNumber: string;
   stay: ChecklistStay | null;
   lines: ReviewLine[];
+  currency: string;
   submitting: boolean;
   error: string | null;
   onBack: () => void;
@@ -109,7 +112,7 @@ export default function ChecklistReviewSheet({
                 <Text style={[styles.lineQty, { fontSize: s(15) }]}>× {l.quantity}</Text>
                 {priced.length > 0 ? (
                   <Text style={[styles.linePrice, { fontSize: s(14), width: s(70) }]}>
-                    {l.billable && (l.unitPrice ?? 0) > 0 ? formatMoney((l.unitPrice ?? 0) * l.quantity) : '—'}
+                    {l.billable && (l.unitPrice ?? 0) > 0 ? formatMoney((l.unitPrice ?? 0) * l.quantity, currency) : '—'}
                   </Text>
                 ) : null}
               </View>
@@ -120,7 +123,7 @@ export default function ChecklistReviewSheet({
                 {units} {units === 1 ? 'item' : 'items'}
               </Text>
               {priced.length > 0 ? (
-                <Text style={[styles.totalValue, { fontSize: s(16) }]}>Total {formatMoney(total)}</Text>
+                <Text style={[styles.totalValue, { fontSize: s(16) }]}>Total {formatMoney(total, currency)}</Text>
               ) : null}
             </View>
 

@@ -246,7 +246,7 @@ export default function ChecklistSection({ roomId, roomNumber, roomCode }: Check
           <Text style={styles.message}>You can see what was recorded. Counting is done by housekeeping.</Text>
         )}
 
-        <ChecklistHistory submissions={data.submissions} hasStay={!!data.stay} />
+        <ChecklistHistory submissions={data.submissions} hasStay={!!data.stay} currency={data.currency} />
       </ScrollView>
 
       {canComplete && data.items.length > 0 ? (
@@ -271,6 +271,7 @@ export default function ChecklistSection({ roomId, roomNumber, roomCode }: Check
         roomNumber={roomNumber}
         stay={data.stay}
         lines={reviewLines}
+        currency={data.currency}
         submitting={submitting}
         error={submitError}
         onBack={() => setReviewOpen(false)}
