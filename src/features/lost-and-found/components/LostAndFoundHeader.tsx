@@ -9,6 +9,11 @@ import { LOST_AND_FOUND_SCREEN_LAYOUT as S } from '../constants/lostAndFoundScre
 
 export type LostAndFoundHeaderProps = {
   onBackPress?: () => void;
+  /**
+   * The old header pill (node 4372:51). Lost & Found now registers from a
+   * floating button over the list (RegisterFab, client 2026-11-28); without
+   * this the band has no pill.
+   */
   onRegisterPress?: () => void;
   /** Non-blocking refetch — a small spinner beside the title, not an overlay. */
   syncing?: boolean;
@@ -96,6 +101,7 @@ export default function LostAndFoundHeader({
       {/* Node 4372:51 — out of the row: it is taller than the title and its
           top sits 22 above it (y=47 against y=69). Clamped so a device with
           no inset does not push it off the top. */}
+      {onRegisterPress ? (
       <Pressable
         onPress={onRegisterPress}
         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -121,6 +127,7 @@ export default function LostAndFoundHeader({
           Register
         </Text>
       </Pressable>
+      ) : null}
     </View>
   );
 }

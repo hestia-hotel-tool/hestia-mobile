@@ -35,6 +35,10 @@ export interface User {
   role: string;
   department?: string;
   avatar?: string;
+  /** Ticket pickers: on shift right now (roster + shift hours). */
+  onShift?: boolean;
+  /** Ticket pickers: signed in to the app — otherwise they see it when they next open it. */
+  signedIn?: boolean;
 }
 
 export interface Ticket {

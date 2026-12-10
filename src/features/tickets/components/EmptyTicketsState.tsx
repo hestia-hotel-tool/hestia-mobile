@@ -10,13 +10,13 @@ interface EmptyTicketsStateProps {
 }
 
 const MESSAGES = {
-  myTickets: {
-    title: 'No Tickets Assigned',
-    subtitle: 'You don\'t have any tickets assigned to you yet.',
-  },
   all: {
     title: 'No Tickets Available',
     subtitle: 'There are no tickets in the system yet.',
+  },
+  myTickets: {
+    title: 'Nothing Assigned to You',
+    subtitle: 'Open tickets assigned to you will show here.',
   },
   open: {
     title: 'No Open Tickets',

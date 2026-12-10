@@ -1,6 +1,6 @@
 import React, { useState, useRef, useMemo, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { View, FlatList, ScrollView, StyleSheet, RefreshControl, useWindowDimensions, Text, Platform, Alert } from 'react-native';
+import { View, FlatList, ScrollView, StyleSheet, RefreshControl, useWindowDimensions, Text, Platform } from 'react-native';
 import { SafeKeyboardAvoidingView as KeyboardAvoidingView } from '@/components/ui/SafeKeyboardAvoidingView';
 import { useNavigation, useRoute, useFocusEffect , NativeStackNavigationProp } from 'expo-router';
 import { BottomTabNavigationProp } from 'expo-router/js-tabs';
@@ -9,11 +9,13 @@ import type { ShiftType } from '@/types/shift.types';
 import { logRoomHistoryEvent } from '../services/roomHistory';
 import { submitCleaningReport, type CleaningReport } from '../services/cleaningReports';
 import { useRoomsStore } from '../store/useRoomsStore';
-import { setRoomOutOfOrder } from '../services/roomActions';
+import { setRoomOutOfOrder, runRoomDepartmentAction, type DepartmentRoundAction } from '../services/roomActions';
+import { useAssignmentDepartment } from '@/domain/useAssignmentDepartment';
 import { dashboardService } from '../services/dashboard';
 import { LoadingOverlay } from '@/components/feedback/LoadingOverlay';
 import {
   RoomCardData,
+  StaffInfo,
   StatusChangeOption,
   isRoomPaused,
 } from '../types/allRooms.types';
@@ -31,6 +33,7 @@ import StatusChangeModal, {
   STATUS_MODAL_SPACING,
   statusOptionsFor,
   statusSheetHeight,
+  PROMISE_ROW_HEIGHT,
 } from '../components/StatusChangeModal';
 import type { RootStackParamList, MainTabsParamList } from '@/types/navigation';
 import { useAuth } from '@features/auth/hooks/useAuth';
@@ -53,6 +56,7 @@ import StaffActionMenu, {
   type StaffRoomsAction,
 } from '@features/staff/components/staffRooms/StaffActionMenu';
 import type { MeasureAnchor, WindowRect } from '../hooks/useRevealBelow';
+import { confirmUnassign } from '@/components/assignment/useAssigneeMenu';
 import { CARD_DIMENSIONS } from '../constants/allRoomsStyles';
 import { getShiftFromTime } from '@/utils/shiftUtils';
 import { useShiftLock } from '@features/account/hooks/useShiftLock';
@@ -74,7 +78,6 @@ import { useTabBack } from '@/domain/rbac/useTabBack';
 import { useLiveRoomChanges } from '@/hooks/useLiveRoomChanges';
 import { useRoomStatusAccess } from '../hooks/useRoomStatusAccess';
 import { askReason } from '../utils/askReason';
-import { OVERRIDE_REASONS } from '../utils/roomStatusMachine';
 import { useSendBackSheet } from '../components/SendBackSheet';
 import { useMessageModal } from '@/contexts/MessageModalContext';
 import { useToast } from '@/contexts/ToastContext';
@@ -87,6 +90,7 @@ import { ROOMS_LIST_CHROME } from '../constants/roomsListChrome';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/Icon';
 import { RoomListSkeleton } from '../components/roomsList/RoomCardSkeleton';
+import { useHousekeepingLists } from '../hooks/useHousekeepingLists';
 
 /** When user taps a status badge or priority badge on Home. */
 export type CategoryFilterParam = {
@@ -100,6 +104,7 @@ type AllRoomsScreenNavigationProp = BottomTabNavigationProp<MainTabsParamList, '
   NativeStackNavigationProp<RootStackParamList>;
 
 export default function AllRoomsScreen() {
+  const lists = useHousekeepingLists();
   const navigation = useNavigation<AllRoomsScreenNavigationProp>();
   const { session } = useAuth();
   const messageModal = useMessageModal();
@@ -140,7 +145,7 @@ export default function AllRoomsScreen() {
   const initialShift = shiftLock.locked ? shiftLock.shift : routeShift || getShiftFromTime();
   // Only the fields this screen uses: a whole-store subscription re-rendered it
   // on every change, including the per-update "saving" flag.
-  const { data: allRoomsData, loading, refreshing, lastFetchedShift, fetchRooms, updateRoom, runRoomAction, applyRoomRow, setSelectedShift, setRoomAttendant } = useRoomsStore(
+  const { data: allRoomsData, loading, refreshing, lastFetchedShift, fetchRooms, updateRoom, runRoomAction, applyRoomRow, setSelectedShift, setRoomAssignee } = useRoomsStore(
     useShallow((st) => ({
       data: st.data,
       loading: st.loading,
@@ -151,8 +156,21 @@ export default function AllRoomsScreen() {
       runRoomAction: st.runRoomAction,
       applyRoomRow: st.applyRoomRow,
       setSelectedShift: st.setSelectedShift,
-      setRoomAttendant: st.setRoomAttendant,
+      setRoomAssignee: st.setRoomAssignee,
     }))
+  );
+  /*
+   * Whose assignment layer this reader works in (migration 20261118090000):
+   * engineering sees and assigns technicians and runs its own round; everyone
+   * else, housekeeping's room attendants. Same rooms, same cards.
+   */
+  const assignment = useAssignmentDepartment();
+  const assigneeOf = useCallback(
+    (room: RoomCardData | null | undefined): StaffInfo | null =>
+      !room
+        ? null
+        : room.assignees?.[assignment.key] ?? (assignment.key === 'housekeeping' ? room.roomAttendantAssigned : null) ?? null,
+    [assignment.key]
   );
 
   /*
@@ -247,7 +265,6 @@ export default function AllRoomsScreen() {
    */
   const { accessFor, canChangeAnyStatus, canInspect } = useRoomStatusAccess();
   /** Assigning / reassigning a room — withheld from room attendants (no rooms.reassign). */
-  const canReassign = can(PERMISSIONS.ROOMS_REASSIGN);
   /*
    * What the status menu offers this reader. Room attendants get neither
    * Priority (no rooms.rush.toggle) nor Inspected (inspection is a supervisor's
@@ -263,10 +280,20 @@ export default function AllRoomsScreen() {
    */
   const canChangeStatus = canChangeAnyStatus || canSetPriority || canFlag;
   /** Tallest the menu can be for this reader (current status not excluded) — sizes the lift. */
-  const statusSheetDesignHeight = statusSheetHeight(
-    statusOptionsFor('Unknown' as never, { canSetPriority, canInspect }).length,
-    canFlag
-  );
+  /*
+   * How tall the status menu can be, so the list scrolls the room up far
+   * enough to show all of it at once — no scrolling inside the menu (client,
+   * 2026-11-26: "Promise time is hidden, you need to scroll to see it"). The
+   * full two rows of options, the Flag row, and Promise Time (housekeeping) or
+   * Out of Order (engineering).
+   */
+  const statusSheetDesignHeight =
+    homeVariant === 'engineering'
+      ? statusSheetHeight(4, canFlag) + (canToggleOutOfOrder ? 80 : 0)
+      : statusSheetHeight(
+          Math.max(8, statusOptionsFor('Unknown' as never, { canSetPriority, canInspect }).length),
+          canFlag
+        ) + (canInspect ? PROMISE_ROW_HEIGHT : 0);
   const { user: profile } = useUser();
   /**
    * Supervisors and housekeeping leadership get the profile header — Figma
@@ -292,8 +319,13 @@ export default function AllRoomsScreen() {
    * makes the popover fall back to blurring from below the screen header.
    */
 
-  /** Banded by housekeeping status with In Progress pinned — Figma 3838:1117 / 3838:1623. */
-  const isGroupedRooms = chrome.banded;
+  /**
+   * Banded by housekeeping status with In Progress pinned — Figma 3838:1117 / 3838:1623.
+   * Not for engineering: its rooms carry their own round, so housekeeping's
+   * Dirty / In Progress / … sections mean nothing there (user, 2026-11-19) —
+   * one flat list.
+   */
+  const isGroupedRooms = chrome.banded && assignment.key !== 'engineering';
   const isAttendant = chrome.assignedOnly;
 
   const prioritizeMyAssignedRooms =
@@ -562,8 +594,8 @@ export default function AllRoomsScreen() {
     setAssigningStaffRoomId(roomToAssign.id);
     
     try {
-      const staffInfo = await dashboardService.assignRoomToStaff(roomToAssign.id, staffId, shift);
-      if (staffInfo) setRoomAttendant(roomToAssign.id, staffInfo);
+      const staffInfo = await dashboardService.assignRoomToStaff(roomToAssign.id, staffId, shift, assignment.key);
+      if (staffInfo) setRoomAssignee(roomToAssign.id, assignment.key, staffInfo);
     } catch (e) {
       console.warn('Assign room failed', e);
       toast.show(
@@ -791,6 +823,8 @@ export default function AllRoomsScreen() {
     bottomInset: insets.bottom,
     sheetHeight: statusSheetDesignHeight,
     spacing: STATUS_MODAL_SPACING,
+    // Lift no higher than the header's bottom edge, so the tapped pill stays in view above the menu.
+    liftFloor: useProfileHeader && profileHeaderHeight != null ? profileHeaderHeight + 8 * scaleX : undefined,
   });
 
   /**
@@ -876,8 +910,39 @@ export default function AllRoomsScreen() {
     endRevealForMenu();
   };
 
+  /*
+   * A move in engineering's round. The technician acts on their own room; a
+   * lead acting on someone else's says why (they are told), as housekeeping's
+   * supervisors do. Priority is the leads' and needs no reason.
+   */
+  const handleEngineeringAction = async (action: DepartmentRoundAction) => {
+    const target = selectedRoomForStatusChange;
+    if (!target) return;
+    let reason: string | null = null;
+    const technician = assigneeOf(target);
+    const forSomeoneElse = !!technician?.userId && technician.userId !== session?.user?.id;
+    if (!action.startsWith('priority') && forSomeoneElse) {
+      reason = await askReason(
+        messageModal,
+        `Act for ${technician?.name ?? 'the technician'}?`,
+        `This is ${technician?.name ?? 'the technician'}'s room. It is recorded as done for them, and they are told.`,
+        lists.override
+      );
+      if (!reason) return;
+    }
+    setChangingStatusRoomId(target.id);
+    try {
+      await runRoomDepartmentAction(target.id, 'engineering', action, reason);
+      await fetchRooms(uiShift, { force: true, silent: true });
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'The room could not be updated.', { type: 'error', duration: 4500 });
+    } finally {
+      setChangingStatusRoomId(null);
+    }
+  };
+
   const unassignRoom = async (room: RoomCardData) => {
-    const staff = room.roomAttendantAssigned;
+    const staff = assigneeOf(room);
     const shift = displayData.selectedShift === 'PM' ? 'PM' : 'AM';
     if (!staff?.userId) {
       toast.show(`Room ${room.roomNumber} could not be unassigned. Pull to refresh and try again.`, { type: 'error' });
@@ -885,8 +950,12 @@ export default function AllRoomsScreen() {
     }
     setAssigningStaffRoomId(room.id);
     try {
-      await unassignRoomsFromStaff([room.id], staff.userId, shift);
-      setRoomAttendant(room.id, null);
+      await unassignRoomsFromStaff([room.id], staff.userId, shift, assignment.key);
+      setRoomAssignee(room.id, assignment.key, null);
+      toast.show(`Room ${room.roomNumber} is no longer ${staff.name ? `${staff.name}'s` : 'assigned'}.`, {
+        type: 'success',
+        title: 'Unassigned',
+      });
     } catch (e) {
       toast.show(
         `Room ${room.roomNumber} was not unassigned. ${e instanceof Error ? e.message : 'Please try again.'}`,
@@ -905,11 +974,8 @@ export default function AllRoomsScreen() {
       // After the menu has faded: iOS shows one modal at a time.
       setTimeout(() => handleAssignStaffPress(room), 350);
     } else if (action === 'unassign') {
-      const who = room.roomAttendantAssigned?.name ?? 'the attendant';
-      Alert.alert(`Unassign Room ${room.roomNumber}?`, `It will no longer be ${who}'s this shift.`, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Unassign', style: 'destructive', onPress: () => void unassignRoom(room) },
-      ]);
+      // The same question as everywhere else (useAssigneeMenu).
+      confirmUnassign(`Room ${room.roomNumber}`, assigneeOf(room)?.name, () => void unassignRoom(room));
     }
   };
 
@@ -1050,7 +1116,7 @@ export default function AllRoomsScreen() {
         messageModal,
         `Act for ${attendant}?`,
         `This is ${attendant}'s step. It is recorded as done for them, and they are told.`,
-        OVERRIDE_REASONS
+        lists.override
       );
       if (!reason) return false;
     }
@@ -1489,8 +1555,9 @@ export default function AllRoomsScreen() {
                 porter={
                   isPorter ? { status: porterChecks.statusOf(room.id), guestIn: isGuestIn(room) } : undefined
                 }
-                onAssignPress={canReassign ? handleAssignStaffPress : undefined}
-                onAssigneePress={canReassign ? handleAssigneePress : undefined}
+                onAssignPress={assignment.canAssign ? handleAssignStaffPress : undefined}
+                onAssigneePress={assignment.canAssign ? handleAssigneePress : undefined}
+                layer={assignment.key}
                 registerCardRef={registerCardRef}
                 registerPillRef={registerPillRef}
                 RebuiltCard={RoomListCard}
@@ -1638,9 +1705,11 @@ export default function AllRoomsScreen() {
           homeVariant !== 'engineering'
             ? undefined
             : {
-                // Figma 4686:686 — repair states are UI-only until the logic pass (user, 2026-11-17).
-                onStatus: () =>
-                  toast.show('Room repair status is coming soon.', { type: 'info', title: 'Change Status' }),
+                // Engineering's round (migration 20261118100000): Unchecked → In
+                // Progress ⇄ Paused → Checked, and its own Priority (leads).
+                round: selectedRoomForStatusChange?.departmentStates?.engineering,
+                canSetPriority: assignment.canAssign,
+                onAction: (action) => void handleEngineeringAction(action),
                 onOutOfOrderToggle: !canToggleOutOfOrder
                   ? undefined
                   : async (outOfOrder, reason) => {
@@ -1705,7 +1774,8 @@ export default function AllRoomsScreen() {
         roomNumber={roomToAssign?.roomNumber}
         showAutoAssign={false}
         shift={uiShift === 'PM' ? 'PM' : 'AM'}
-        currentAssignedStaffId={roomToAssign?.roomAttendantAssigned?.userId}
+        currentAssignedStaffId={assigneeOf(roomToAssign)?.userId}
+        assignmentDepartment={assignment.key}
       />
 
       {/* Reassign / Unassign for one room, from its attendant (StaffActionMenu, as on Staff). */}

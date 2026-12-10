@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type View as RNView,
 } from 'react-native';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -24,12 +25,16 @@ import { PhotoGallery } from '@/components/media/PhotoGallery';
 import {
   deleteLostAndFoundItem,
   fetchLostAndFoundItemDetail,
+  setLostAndFoundShipped,
+  updateLostAndFoundStatus,
   type LostAndFoundItemDetail,
 } from '../services/lostAndFound';
 import type { LostAndFoundStatus } from '../types/lostAndFound.types';
 import { storedLocationLabel } from '../utils/storedLocations';
 import { useAssistantScreen, type ScreenFact } from '@features/ai-agent/screenContext';
 import { useStorageLocations } from '../hooks/useStorageLocations';
+import LostAndFoundStatusPopover from '../components/LostAndFoundStatusPopover';
+import { Icon } from '@/components/Icon';
 
 const C = {
   header: '#e4eefe',
@@ -54,6 +59,10 @@ const STATUS: Record<LostAndFoundStatus, { label: string; color: string }> = {
  *
  * Managers (`lost_and_found.manage`) also get Edit and Delete; the database
  * enforces the same rule, so this only decides what is offered.
+ *
+ * The status pill changes the status here too, with the list's menu (client,
+ * 2026-11-27: H/K management could not find where to change it — a tap on a
+ * card lands here). Anyone who can see the item may, as on the list.
  */
 export default function LostAndFoundItemScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -70,6 +79,14 @@ export default function LostAndFoundItemScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [missing, setMissing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // Status menu (the list's — LostAndFoundStatusPopover).
+  const pillRef = useRef<RNView>(null);
+  const [statusAnchor, setStatusAnchor] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [shippingMode, setShippingMode] = useState(false);
+  const [shippingLocation, setShippingLocation] = useState('');
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -91,6 +108,45 @@ export default function LostAndFoundItemScreen() {
       void load();
     }, [load])
   );
+
+  const openStatusMenu = () => {
+    if (!item) return;
+    setShippingMode(false);
+    setShippingLocation(item.shippedLocation ?? '');
+    const node = pillRef.current;
+    if (!node) {
+      setStatusAnchor(null);
+      setStatusOpen(true);
+      return;
+    }
+    node.measureInWindow((x, y, width, height) => {
+      setStatusAnchor(height > 0 ? { x, y, width, height } : null);
+      setStatusOpen(true);
+    });
+  };
+
+  const closeStatusMenu = () => {
+    if (statusBusy) return;
+    setStatusOpen(false);
+    setShippingMode(false);
+  };
+
+  /** Runs once the menu has animated out; reloads the item and the room's badge. */
+  const changeStatus = async (run: () => Promise<string | null>, label: string) => {
+    if (!item) return;
+    setStatusBusy(true);
+    try {
+      const roomId = await run();
+      void refreshRoomBadges(roomId ?? item.room?.id);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      toast.show(`${item.itemName} is now ${label}.`, { type: 'success', title: 'Status changed' });
+      await load();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'Please try again.', { type: 'error', title: 'Status not changed' });
+    } finally {
+      setStatusBusy(false);
+    }
+  };
 
   const openEdit = () => router.push({ pathname: '/lost-and-found/edit/[id]', params: { id: id! } });
 
@@ -224,8 +280,24 @@ export default function LostAndFoundItemScreen() {
             <Text style={styles.itemName} numberOfLines={2}>
               {item.itemName}
             </Text>
-            <View style={[styles.statusPill, { backgroundColor: status.color }]}>
-              <Text style={styles.statusText}>{status.label}</Text>
+            <View ref={pillRef} collapsable={false}>
+              <Pressable
+                onPress={openStatusMenu}
+                disabled={statusBusy}
+                hitSlop={8}
+                style={({ pressed }) => [styles.statusPill, { backgroundColor: status.color }, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel={`Change status, currently ${status.label}`}
+              >
+                {statusBusy ? (
+                  <ActivityIndicator size="small" color="#ffffff" />
+                ) : (
+                  <>
+                    <Text style={styles.statusText}>{status.label}</Text>
+                    <Icon name="action-chevron-down-wide" width={12} height={6} color="#ffffff" strokeWidth={4.5} />
+                  </>
+                )}
+              </Pressable>
             </View>
           </View>
 
@@ -300,6 +372,37 @@ export default function LostAndFoundItemScreen() {
           ) : null}
         </View>
       </ScrollView>
+
+      <LostAndFoundStatusPopover
+        visible={statusOpen}
+        onClose={closeStatusMenu}
+        buttonPosition={statusAnchor}
+        headerHeight={insets.top + 44}
+        currentStatus={item.status}
+        busy={statusBusy}
+        onSelect={(next, dismiss) => {
+          if (next === 'shipped') {
+            setShippingMode(true);
+            return;
+          }
+          if (next === item.status) {
+            dismiss();
+            return;
+          }
+          dismiss(() => void changeStatus(() => updateLostAndFoundStatus(item.id, next), STATUS[next].label));
+        }}
+        shippingMode={shippingMode}
+        shippingLocation={shippingLocation}
+        onShippingLocationChange={setShippingLocation}
+        shippingSuggestions={[]}
+        onSubmitShippingLocation={(value, dismiss) => {
+          const where = value.trim();
+          if (!where) return;
+          dismiss(() =>
+            void changeStatus(async () => (await setLostAndFoundShipped(item.id, where, null)).roomId, 'Shipped')
+          );
+        }}
+      />
     </View>
   );
 }
@@ -313,7 +416,7 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 20, paddingTop: 18 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   itemName: { flex: 1, fontFamily: typography.fontFamily.primary, fontWeight: '700', fontSize: 24, color: C.ink },
-  statusPill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999 },
+  statusPill: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 26, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999 },
   statusText: { fontFamily: typography.fontFamily.primary, fontWeight: '700', fontSize: 13, color: '#ffffff' },
   tracking: {
     marginTop: 10,

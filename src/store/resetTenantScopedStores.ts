@@ -2,6 +2,7 @@ import { useChatStore } from '@features/chat/store/useChatStore';
 import { clearShiftIdCache } from '@features/rooms/services/rooms';
 import { clearStaffRosterCache } from '@features/staff/services/staffRoster';
 import { clearRoomStatusConfig } from '@features/rooms/services/roomActions';
+import { clearHousekeepingLists } from '@features/rooms/services/housekeepingLists';
 import { clearHotelShifts } from '@/lib/hotelShifts';
 import { useRoomsStore, clearRoomsFetchCache } from '@features/rooms/store/useRoomsStore';
 import { useUserStore } from '@features/account/store/useUserStore';
@@ -35,6 +36,8 @@ export function resetTenantScopedStores() {
   clearStaffRosterCache();
   // The room status rules and the hotel's undo window.
   clearRoomStatusConfig();
+  // The hotel's checklists and reasons (back office Settings).
+  clearHousekeepingLists();
   // The hotel's shift times decide the current shift.
   clearHotelShifts();
   clearRoomsFetchCache();

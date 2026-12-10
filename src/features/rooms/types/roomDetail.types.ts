@@ -43,6 +43,10 @@ export interface Note {
   createdAt: string;
   /** The author: they may delete it, as may rooms.notes.manage. */
   createdById?: string | null;
+  /** Photos filed with it (a cleaning report's) — tap to view. */
+  photos?: string[];
+  /** A photo-only cleaning report shown among the notes: not a note, so not deletable. */
+  fromReport?: boolean;
 }
 
 export interface Task {
@@ -157,7 +161,8 @@ export interface RoomDetailScreenProps {
   // Callbacks
   onBackPress?: () => void;
   onStatusPress?: () => void;
-  onReassign?: () => void;
+  /** The assignee row's button: with where it is, for the shared assignee menu. */
+  onReassign?: (anchor: import('@/components/assignment/useAssigneeMenu').AnchorRect | null) => void;
   /*
    * Only the "open the modal" callbacks live here. Saving is the host screen's
    * job, since it owns every modal — the matching save callbacks were declared
@@ -193,6 +198,13 @@ export interface RoomDetailScreenProps {
    * measured and handed on.
    */
   onHeaderHeightChange?: (designPx: number) => void;
+  /** Engineering's round in the header instead of housekeeping's status — see RoomDetailHeader. */
+  departmentStatus?: { label: string; color: string; icon: import('@/components/Icon').IconName; glyphHeight: number };
+  /**
+   * The Checklist tab's content when the reader's department keeps its own
+   * (engineering's inspection, Figma 4759:225); housekeeping's count otherwise.
+   */
+  checklistContent?: import('react').ReactNode;
   /** Clear Refuse Service and return to normal UI. */
   onClearRefuseService?: () => void;
   /** Do Not Disturb / Refused / Return Later actions for the panel at the top of Overview. */
@@ -213,6 +225,8 @@ export interface RoomDetailScreenProps {
   
   // Optional: Initial tab to display
   initialTab?: DetailTab;
+  /** Bumped to switch to `initialTab` again on an open screen (returning from the ticket form). */
+  tabRequest?: number;
   
   // Optional: Department name for ticket creation
   departmentName?: string;

@@ -4,21 +4,12 @@ import { KeyboardDoneBar, KEYBOARD_DONE_BAR_ID } from '@/components/ui/KeyboardD
 import { SafeModal as Modal } from '@/components/ui/SafeModal';
 import { RETURN_LATER_MODAL } from '../../constants/returnLaterModalStyles';
 import { ASSIGNED_TO } from '../../constants/roomDetailStyles';
+import { useHousekeepingLists } from '../../hooks/useHousekeepingLists';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const scaleX = SCREEN_WIDTH / 430;
 
-/*
- * Why the guest said no. "Do Not Disturb sign" is not here: DND is its own
- * status (re-checked, escalated), not a refusal — the guest has not spoken to
- * anyone.
- */
-const REFUSE_REASONS = [
-  'Guest Declined Service Today',
-  'Guest Requested Privacy',
-  'Guest Already Cleaned/Organized the Room',
-  'Guest Is Resting or Sleeping',
-];
+/* The reasons are the hotel's (useHousekeepingLists → Settings in the back office); the built-in copy and why each list exists are in services/housekeepingLists.ts. */
 
 interface RefuseServiceModalProps {
   /**
@@ -51,6 +42,7 @@ export default function RefuseServiceModal({
   assignedTo,
   onReassignPress,
 }: RefuseServiceModalProps) {
+  const lists = useHousekeepingLists();
   const [selectedReason, setSelectedReason] = useState<string | null>(null);
   const [customReason, setCustomReason] = useState<string>('');
 
@@ -111,7 +103,7 @@ export default function RefuseServiceModal({
             <View style={styles.divider} />
 
             {/* Checkboxes - single selection only */}
-            {REFUSE_REASONS.map((reason) => (
+            {lists.refuse.map((reason) => (
               <TouchableOpacity
                 key={reason}
                 style={styles.checkboxRow}

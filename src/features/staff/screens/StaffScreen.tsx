@@ -14,9 +14,9 @@ import { getDepartments, sortDepartmentsByDisplayOrder, type DepartmentRow } fro
 import type { ReturnToTab } from '@/types/navigation';
 
 import StaffHeader from '../components/StaffHeader';
-import { currentShiftTab } from '../services/staffRoster';
-import StaffTabs from '../components/StaffTabs';
-import StaffDepartmentStrip from '../components/StaffDepartmentStrip';
+import { currentShiftTab, ALL_DEPARTMENTS_ID, isCleaningDepartment } from '../services/staffRoster';
+import { DepartmentDropdown } from '@/components/ui/DepartmentDropdown';
+import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import EmptyStaffState, { type StaffEmptyReason } from '../components/EmptyStaffState';
 import StaffShiftCard from '../components/staffList/StaffShiftCard';
 import ShiftGroupHeading from '../components/staffList/ShiftGroupHeading';
@@ -43,7 +43,7 @@ type StaffScreenNavigationProp = BottomTabNavigationProp<MainTabsParamList, '(st
  * Lower-cased because the `departments` table is free text and has been seeded
  * with several spellings.
  */
-const CLEANING_DEPARTMENTS = new Set(['hsk portier', 'laundry', 'housekeeping', 'hsk']);
+const ALL_DEPARTMENTS = { id: ALL_DEPARTMENTS_ID, name: 'All Departments', icon: 'nav-staff' as const };
 
 /**
  * The Staff roster — Figma 3240:561.
@@ -140,7 +140,10 @@ export default function StaffScreen() {
         if (cancelled) return;
         const sorted = sortDepartmentsByDisplayOrder(res.data ?? []);
         setDepartments(sorted);
-        setActiveDepartmentId((prev) => prev ?? sorted[0]?.id ?? null);
+        // Opens on everyone on shift, whatever their department (client,
+        // 2026-11-28: "regardless of the function (HK/ENG), all staff on shift
+        // should be listed"); one department is a pick away.
+        setActiveDepartmentId((prev) => prev ?? ALL_DEPARTMENTS_ID);
       })
       .catch((e) => {
         if (__DEV__) console.warn('[StaffScreen] Could not load departments', e);
@@ -151,16 +154,18 @@ export default function StaffScreen() {
     };
   }, []);
 
+  /** The dropdown's list: All Departments first, then each department. */
+  const departmentOptions = useMemo(
+    () => (departments && departments.length > 0 ? [ALL_DEPARTMENTS, ...departments] : departments ?? []),
+    [departments],
+  );
   const activeDepartment = useMemo(
-    () => departments?.find((d) => d.id === activeDepartmentId) ?? null,
-    [departments, activeDepartmentId],
+    () => departmentOptions.find((d) => d.id === activeDepartmentId) ?? null,
+    [departmentOptions, activeDepartmentId],
   );
 
-  const statKind: 'cleaning' | 'tickets' = CLEANING_DEPARTMENTS.has(
-    (activeDepartment?.name ?? '').trim().toLowerCase(),
-  )
-    ? 'cleaning'
-    : 'tickets';
+  // On All Departments each person gets rooms or tickets by their own department.
+  const statKind: 'cleaning' | 'tickets' = isCleaningDepartment(activeDepartment?.name) ? 'cleaning' : 'tickets';
 
   const { roster, loading, error, refresh: refreshRoster } = useStaffRoster(
     activeDepartment
@@ -369,7 +374,7 @@ export default function StaffScreen() {
         keyExtractor={(person) => person.id}
         renderSectionHeader={({ section }) => (
           <View style={{ paddingHorizontal: s(L.gutter) }}>
-            <ShiftGroupHeading state={section.state} count={section.data.length} />
+            <ShiftGroupHeading state={section.state} />
           </View>
         )}
         /*
@@ -422,63 +427,63 @@ export default function StaffScreen() {
           Departments
         </Text>
 
-        <StaffDepartmentStrip
-          departments={departments ?? []}
+        {/* 4761:1970 — 387 wide at x=26.5, 16 under "Departments". */}
+        <DepartmentDropdown
+          departments={departmentOptions}
           activeId={activeDepartmentId}
           onSelect={setActiveDepartmentId}
+          style={{ marginTop: s(16), marginHorizontal: s(26.5) }}
         />
 
         {/*
-          The section header now sits **above** the tab row (node 4211:621,
-          y=332); it used to be below it at y=427.
+          4761:1987 — the department's bar: #eef2f7, 388 x 90, radius 5, 19
+          under the dropdown. Its name (Inter SemiBold 17) over "122 staff"
+          (Inter 16), the AM / PM switch on the right.
         */}
         <View
-          className="flex-row items-center justify-between"
+          className="flex-row items-center"
           style={{
-            paddingHorizontal: s(L.gutter),
-            marginTop: s(L.sectionHeader.marginTop),
-            marginBottom: s(L.sectionHeader.marginBottom),
+            marginTop: s(19),
+            marginHorizontal: s(26),
+            height: s(90),
+            borderRadius: s(5),
+            backgroundColor: '#eef2f7',
+            paddingLeft: s(17),
+            paddingRight: s(15),
           }}
         >
-          {/* 3240:705 — semibold 17, #607aa1. */}
-          <Text
-            className="font-hestia-primary"
-            style={{
-              fontSize: s(L.sectionHeader.fontSize),
-              fontFamily: typography.fontFamily.primary,
-              fontWeight: '600',
-              color: '#607aa1',
-            }}
-          >
-            {activeDepartment?.name ?? 'Staff'} Staff and Shifts
-          </Text>
-          {/* 3240:706 — semibold 16, #5a759d. */}
-          <Text
-            className="font-hestia-primary"
-            style={{
-              fontSize: s(L.sectionHeader.countFontSize),
-              fontFamily: typography.fontFamily.primary,
-              fontWeight: '600',
-              color: '#5a759d',
-            }}
-          >
-            {roster?.totalCount ?? 0}
-          </Text>
-        </View>
-
-        <View>
-          {/* Nodes 3883:6785 (y=372) and 3240:571 (y=427) — both full bleed. */}
-          <View className="h-px bg-border-medium" />
-          <View
-            style={{
-              paddingLeft: s(L.tabRow.paddingLeft),
-              paddingRight: s(L.tabRow.paddingRight),
-              paddingTop: s(L.tabRow.paddingTop),
-            }}
-          >
-            <StaffTabs selectedTab={selectedTab} onTabPress={selectTab} />
+          <View className="flex-1">
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: s(17),
+                fontFamily: typography.fontFamily.secondary,
+                fontWeight: '600',
+                color: '#1e1e1e',
+              }}
+            >
+              {activeDepartment?.name ?? 'Staff'}
+            </Text>
+            <Text
+              style={{
+                marginTop: s(9),
+                fontSize: s(16),
+                fontFamily: typography.fontFamily.secondary,
+                color: '#1e1e1e',
+              }}
+            >
+              {`${roster?.totalCount ?? 0} staff`}
+            </Text>
           </View>
-          <View className="h-px bg-border-medium" />
+          {/* 4761:1963 — the shift switch. */}
+          <SegmentedToggle
+            options={[
+              { value: 'am', label: 'AM' },
+              { value: 'pm', label: 'PM' },
+            ]}
+            value={selectedTab}
+            onChange={(tab) => selectTab(tab as StaffTab)}
+          />
         </View>
 
         </>

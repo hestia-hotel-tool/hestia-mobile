@@ -132,6 +132,11 @@ export interface StaffRosterPerson {
 
   /** Cleaning departments get a workload; everyone else gets tickets. */
   statKind: 'cleaning' | 'tickets';
+  /**
+   * Signed in to the app now — the green dot (client, 2026-11-28: "staff
+   * logged in should display the green dot"). Grey when not.
+   */
+  signedIn?: boolean;
   work?: StaffWorkload;
   current?: StaffCurrentAssignment;
   tickets?: StaffTicketSummary;

@@ -11,6 +11,7 @@ import {
   TextInput,
   ScrollView,
   Alert,
+  Animated,
 } from 'react-native';
 import { router, useNavigation, useRoute, useFocusEffect , NativeStackNavigationProp } from 'expo-router';
 import type { RootStackParamList } from '@/types/navigation';
@@ -33,11 +34,10 @@ import {
   scaleX,
 } from '../constants/ticketsStyles';
 import { dashboardService } from '@features/rooms/services/dashboard';
-import { updateTicketStatus, updateTicketDueAt, updateTicketPriority, updateTicketAssignee } from '../services/tickets';
-import TicketStaffSelectorModal from '../components/TicketStaffSelectorModal';
+import { updateTicketStatus, updateTicketDueAt, updateTicketPriority } from '../services/tickets';
+import { useTicketAssignee } from '../hooks/useTicketAssignee';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { useUser } from '@features/account/hooks/useUser';
-import type { User } from '@/types';
 import { typography } from '@/theme';
 import {
   markAllTicketTagNotificationsRead,
@@ -50,20 +50,25 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAssistantScreen, type ScreenFact } from '@features/ai-agent/screenContext';
 import { useTicketAccess } from '../hooks/useTicketAccess';
 import { usePermissions, useTabBack } from '@/domain/rbac';
-import { fetchAssignableTicketStaff } from '../services/ticketAccess';
 import { departmentIconName, sortDepartmentsByDisplayOrder } from '@/lib/departments';
 import { ActiveFiltersBar } from '@/components/filters/ActiveFiltersBar';
 import { FilterModalOverlay, RoomsFilterSheet } from '@/components/filters';
 
 /**
  * Figma 667:3068 (4702:2175): All / Open / Closed / Drafts (n) as chips, the
- * filter glyph at the end. My Tickets is kept first (the frame drops it; the
- * screen opens on it for porters and laundry).
+ * filter glyph at the end. My Tickets (n) is back after All (user, 2026-11-28:
+ * "Felix needs a My Tickets section for viewing his assigned tickets
+ * clearly") — the open tickets assigned to you, counted. Home's ticket
+ * counts open this list filtered to their department and status (route
+ * params); the filter bar names that filter and clears it.
  */
-const TICKET_TABS: readonly TicketTab[] = ['myTickets', 'all', 'open', 'closed', 'drafts'];
+const TICKET_TABS: readonly TicketTab[] = ['all', 'myTickets', 'open', 'closed', 'drafts'];
+/** A tab from a route or a stored selection; an unknown one opens All. */
+const asTicketTab = (tab: unknown): TicketTab | undefined =>
+  typeof tab === 'string' && (TICKET_TABS as readonly string[]).includes(tab) ? (tab as TicketTab) : tab ? 'all' : undefined;
 const TICKET_TAB_LABELS: Record<TicketTab, string> = {
-  myTickets: 'My Tickets',
   all: 'All',
+  myTickets: 'My Tickets',
   open: 'Open',
   closed: 'Closed',
   drafts: 'Drafts',
@@ -98,11 +103,11 @@ export default function TicketsScreen() {
   const insets = useSafeAreaInsets();
   const toast = useToast();
   // Resolve: the ticket's department. Reassign: its leads. (migration 20261026090000)
-  const { canResolve, canReassign } = useTicketAccess();
-  const { worksFromTickets, departmentId, inLaundry } = usePermissions();
+  const { canResolve } = useTicketAccess();
+  const { departmentTicketsOnly, departmentId, inLaundry } = usePermissions();
   /** Header, tab row and scroll content all hang off absolute tops, so they move together. */
   const topShift = getTicketsTopShift(insets.top, scaleX);
-  const [selectedTab, setSelectedTab] = useState<TicketTab>('myTickets');
+  const [selectedTab, setSelectedTab] = useState<TicketTab>('all');
   /*
    * Filter (Figma 667:3068: the glyph at the end of the chip row — no search
    * field): a filter sheet (Department, Priority) and the "Filtered: … — Clear"
@@ -115,6 +120,15 @@ export default function TicketsScreen() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterAnchor, setFilterAnchor] = useState<{ top: number; bottom: number } | null>(null);
   const chipsRowRef = React.useRef<View>(null);
+  /*
+   * How far the list has scrolled: the chips slide up to the header as it
+   * scrolls (client, 2026-11-26), back down at the top.
+   */
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const onListScroll = React.useMemo(
+    () => Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: false }),
+    [scrollY]
+  );
   const [ticketsData, setTicketsData] = useState<TicketsScreenData | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -140,9 +154,6 @@ export default function TicketsScreen() {
   const [dueDay, setDueDay] = useState('');
   const [dueMonth, setDueMonth] = useState('');
   const [statusAnchor, setStatusAnchor] = useState<TicketStatusAnchorLayout | null>(null);
-  const [assigneeModalTicket, setAssigneeModalTicket] = useState<TicketData | null>(null);
-  const [departmentStaff, setDepartmentStaff] = useState<User[]>([]);
-  const [assigneeStaffLoading, setAssigneeStaffLoading] = useState(false);
 
   const dueYearDisplay = React.useMemo(() => new Date().getFullYear(), []);
 
@@ -178,20 +189,19 @@ export default function TicketsScreen() {
       setTicketsData(data);
       // If we came here with an explicit initial tab (e.g. after creating a ticket),
       // prefer that over the stored/dashboard selection.
-      if (overrideInitialTab) {
-        setSelectedTab(overrideInitialTab);
-      } else if (data.selectedTab) {
-        setSelectedTab(data.selectedTab);
-      }
+      const wanted = asTicketTab(overrideInitialTab) ?? asTicketTab(data.selectedTab);
+      if (wanted) setSelectedTab(wanted);
     } catch (e) {
       console.warn('[TicketsScreen] Failed to load tickets', e);
-      const fallbackTab = overrideInitialTab ?? 'myTickets';
+      const fallbackTab = asTicketTab(overrideInitialTab) ?? 'all';
       setTicketsData({ selectedTab: fallbackTab, tickets: [] });
       setSelectedTab(fallbackTab);
     } finally {
       if (!silent) setLoading(false);
     }
   }, []);
+  /* The person pill, as on Rooms: assign, reassign, unassign. */
+  const { onAssigneePressFor, canAssign, modal: assigneeModal } = useTicketAssignee(() => loadTickets(selectedTab, { silent: true }));
 
   useEffect(() => {
     // The tab asked for on arrival (e.g. after creating a ticket), as the focus load does.
@@ -260,55 +270,13 @@ export default function TicketsScreen() {
   };
 
   const handleTabChange = (tab: TicketTab) => {
+    scrollY.setValue(0); // the new list starts at the top
     setSelectedTab(tab);
     // TODO: Filter tickets based on selected tab
   };
 
   const handleTicketPress = (ticket: TicketData) => {
     router.push({ pathname: '/ticket/[id]', params: { id: ticket.id } });
-  };
-
-  const handleAssigneePress = (ticket: TicketData) => {
-    if (!ticket.departmentId) return;
-    setAssigneeModalTicket(ticket);
-  };
-
-  // The picker's staff: the ticket's department, the target shift only (client
-  // RBAC update) — reloaded when the AM / PM tab changes.
-  // On shift right now and signed in to the app (migration 20261026200000).
-  const assigneeDept = assigneeModalTicket?.departmentId ?? null;
-  useEffect(() => {
-    if (!assigneeDept) return;
-    let cancelled = false;
-    setAssigneeStaffLoading(true);
-    fetchAssignableTicketStaff(assigneeDept)
-      .then((staff) => {
-        if (!cancelled) setDepartmentStaff(staff);
-      })
-      .catch((e) => {
-        console.warn('[TicketsScreen] Failed to load staff for department', assigneeDept, e);
-        if (!cancelled) setDepartmentStaff([]);
-      })
-      .finally(() => {
-        if (!cancelled) setAssigneeStaffLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [assigneeDept]);
-
-  const handleAssigneeSelect = async (staffIds: string[]) => {
-    const ticket = assigneeModalTicket;
-    if (!ticket) return;
-    const assignedToId = staffIds.length > 0 ? staffIds[0] : null;
-    try {
-      await updateTicketAssignee(ticket.id, assignedToId);
-      await loadTickets(selectedTab, { silent: true });
-    } catch (e) {
-      console.warn('[TicketsScreen] Failed to assign ticket', e);
-      const message = (e as { message?: string } | null)?.message;
-      toast.show(message || 'The ticket could not be reassigned.', { type: 'error', title: 'Not reassigned' });
-    }
   };
 
   const handleStatusPress = (ticket: TicketData, anchor?: TicketStatusAnchorLayout) => {
@@ -455,7 +423,7 @@ export default function TicketsScreen() {
             </View>
           ) : null}
         </View>
-        <Text style={styles.statusGridLabel} numberOfLines={1}>
+        <Text style={styles.statusGridLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
           {label}
         </Text>
       </TouchableOpacity>
@@ -475,19 +443,25 @@ export default function TicketsScreen() {
 
   const currentUserId = session?.user?.id;
   /*
-   * Laundry attendants and porters see their own tickets and their
-   * department's — not the whole hotel's (client, 2026-11-09). Every tab
-   * works inside that: "All" is all of those, "Open" the open ones.
+   * Laundry attendants, porters (client, 2026-11-09) and Engineering (client,
+   * 2026-11-20) see their own tickets and their department's — not the whole
+   * hotel's. Every tab works inside that: "All" is all of those, "Open" the
+   * open ones.
    */
   const tickets: TicketData[] = (ticketsData?.tickets ?? []).filter(
     (t) =>
-      !worksFromTickets ||
+      !departmentTicketsOnly ||
       (!!currentUserId && t.assignedToId === currentUserId) ||
       (!!departmentId && t.departmentId === departmentId),
   );
 
   // Filter tickets based on selected tab
   // The tab's own rules (and any filter Home passed in), before the department filter.
+  const isOpen = (ticket: TicketData) =>
+    ticket.status === 'unsolved' || ticket.status === 'inProgress' || ticket.status === 'paused' || ticket.status === 'ofo';
+  /** My Tickets: open and assigned to me (closed ones are under Closed). */
+  const isMineOpen = (ticket: TicketData) => !!currentUserId && ticket.assignedToId === currentUserId && isOpen(ticket);
+  const myOpenCount = tickets.filter(isMineOpen).length;
   const passesTab = (ticket: TicketData) => {
     const params = (route as any).params as
       | {
@@ -513,16 +487,16 @@ export default function TicketsScreen() {
       } else {
         // "Unsolved" from a dashboard counts In Progress too (getTicketCountsForDepartment).
         const matches =
-          ticket.status === statusFilter || (statusFilter === 'unsolved' && ticket.status === 'inProgress');
+          ticket.status === statusFilter ||
+          (statusFilter === 'unsolved' && (ticket.status === 'inProgress' || ticket.status === 'paused'));
         if (!matches) return false;
       }
     }
 
     if (selectedTab === 'myTickets') {
-      if (!currentUserId) return false;
-      return ticket.assignedToId === currentUserId;
+      return isMineOpen(ticket);
     } else if (selectedTab === 'open') {
-      return ticket.status === 'unsolved' || ticket.status === 'inProgress' || ticket.status === 'ofo';
+      return isOpen(ticket);
     } else if (selectedTab === 'closed') {
       return ticket.status === 'done';
     } else if (selectedTab === 'drafts') {
@@ -538,8 +512,35 @@ export default function TicketsScreen() {
     (f.departments.length === 0 || f.departments.includes(deptOf(t))) &&
     (f.priorities.length === 0 || f.priorities.includes(t.priority ?? 'notUrgent'));
   const filteredTickets = tabTickets.filter((t) => matchesFilters(t, filters));
+  /*
+   * The filter Home's counts opened this list with. Shown with the sheet's own
+   * filters so it can be seen and cleared — it used to be invisible, and it
+   * stayed on the tab after leaving, so the list looked empty for no reason.
+   */
+  const homeFilter = (route as any).params as
+    | { assignedToMeOnly?: boolean; category?: string; statusFilter?: TicketStatus | 'priority' }
+    | undefined;
+  const HOME_STATUS_LABEL: Record<string, string> = {
+    priority: 'Priority',
+    unsolved: 'Unsolved',
+    inProgress: 'In progress',
+    done: 'Solved',
+    ofo: 'Out of order',
+  };
+  const homeFilterParts = [
+    homeFilter?.category ? String(homeFilter.category) : null,
+    homeFilter?.statusFilter ? HOME_STATUS_LABEL[homeFilter.statusFilter] ?? String(homeFilter.statusFilter) : null,
+    homeFilter?.assignedToMeOnly ? 'Assigned to me' : null,
+  ].filter((part): part is string => !!part);
+  const clearAllFilters = () => {
+    setFilters(NO_FILTERS);
+    if (homeFilterParts.length > 0) {
+      (stackNavigation as any).setParams({ category: undefined, statusFilter: undefined, assignedToMeOnly: undefined });
+    }
+  };
   const activeDept = filters.departments.length ? filters.departments.join(', ') : null;
   const activeFilterParts = [
+    ...homeFilterParts,
     ...filters.departments,
     ...filters.priorities.map((p) => PRIORITY_LABEL[p] ?? p),
   ];
@@ -642,6 +643,8 @@ export default function TicketsScreen() {
             )}
             ListEmptyComponent={<EmptyTicketsState selectedTab="drafts" />}
             showsVerticalScrollIndicator={false}
+            onScroll={onListScroll}
+            scrollEventThrottle={16}
           />
         ) : (
         <FlatList
@@ -652,6 +655,8 @@ export default function TicketsScreen() {
           ]}
           data={filteredTickets}
           keyExtractor={(ticket) => ticket.id}
+          onScroll={onListScroll}
+          scrollEventThrottle={16}
           renderItem={({ item: ticket, index }) => {
             // A line above each day's first ticket — "Today", "Yesterday", a
             // weekday or a date (as Lost & Found, Figma 4735:346). Tickets are
@@ -680,7 +685,8 @@ export default function TicketsScreen() {
                       { type: 'info', title: 'Status locked' }
                     )
               }
-              onAssigneePress={canReassign(ticket) ? () => handleAssigneePress(ticket) : undefined}
+              onAssigneePress={onAssigneePressFor(ticket)}
+              assigneeLocked={!canAssign(ticket)}
             />
             </View>
             );
@@ -691,7 +697,7 @@ export default function TicketsScreen() {
                 <ActiveFiltersBar
                   parts={activeFilterParts}
                   resultCount={filteredTickets.length}
-                  onClear={() => setFilters(NO_FILTERS)}
+                  onClear={clearAllFilters}
                   scaleX={scaleX}
                 />
               </View>
@@ -752,12 +758,17 @@ export default function TicketsScreen() {
                   })
               )}
               {/*
-                Figma 4649:1562: always Priority / Unsolved / Solved / OFO; the
-                state the ticket is in is ringed and inert (user, 2026-11-16 —
-                replaces hiding it, client feedback 2026-10-27). In Progress is
-                no longer offered here.
+                Priority, then the statuses the ticket can move to: Unsolved /
+                In Progress / Solved / OFO without the one it is in (client,
+                2026-11-26: "we need In Progress; the current one should not
+                appear").
               */}
-              {STATUS_MENU_ORDER.map((key) =>
+              {STATUS_MENU_ORDER.filter(
+                (key) =>
+                  key !== statusMenuTicket?.status &&
+                  // Pause only what is in progress; a paused ticket resumes with In Progress.
+                  (key !== 'paused' || statusMenuTicket?.status === 'inProgress')
+              ).map((key) =>
                 renderStatusOption(
                   key,
                   STATUS_MENU_LABEL[key],
@@ -771,7 +782,9 @@ export default function TicketsScreen() {
                         styles.statusCircle,
                         key === 'inProgress'
                           ? styles.statusCircleInProgress
-                          : key === 'done'
+                          : key === 'paused'
+                            ? styles.statusCirclePaused
+                            : key === 'done'
                             ? styles.statusCircleSolved
                             : styles.statusCircleUnsolved,
                       ]}
@@ -780,7 +793,7 @@ export default function TicketsScreen() {
                     </View>
                   ),
                   () => handleStatusSelect(key),
-                  key === statusMenuTicket?.status
+                  false
                 )
               )}
             </View>
@@ -870,17 +883,8 @@ export default function TicketsScreen() {
         )}
       </StatusPopover>
 
-      <TicketStaffSelectorModal
-        visible={!!assigneeModalTicket}
-        onClose={() => setAssigneeModalTicket(null)}
-        onSelect={handleAssigneeSelect}
-        staff={departmentStaff}
-        selectedStaffIds={assigneeModalTicket?.assignedToId ? [assigneeModalTicket.assignedToId] : []}
-        departmentName={assigneeModalTicket?.category ?? ''}
-        loading={assigneeStaffLoading}
-        assignableOnly
-      />
-
+      {/* The person pill's picker (Reassign / Unassign), shared with Room Detail. */}
+      {assigneeModal}
       <FilterModalOverlay
         visible={filterOpen}
         onClose={() => setFilterOpen(false)}
@@ -915,7 +919,22 @@ export default function TicketsScreen() {
       />
 
       {/* Chips — Figma 4702:2175: 16 in, 12 apart; the filter glyph at the end. */}
-      <View ref={chipsRowRef} collapsable={false} style={[styles.chipsRow, { top: 157 * scaleX + topShift }]}>
+      <Animated.View
+        ref={chipsRowRef}
+        collapsable={false}
+        style={[
+          styles.chipsRow,
+          {
+            top: TICKETS_HEADER_HEIGHT * scaleX + topShift,
+            // 24 under the header at rest, 6 once the list has scrolled 24.
+            paddingTop: scrollY.interpolate({
+              inputRange: [0, 24],
+              outputRange: [(157 - TICKETS_HEADER_HEIGHT) * scaleX, 6 * scaleX],
+              extrapolate: 'clamp',
+            }),
+          },
+        ]}
+      >
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -936,6 +955,7 @@ export default function TicketsScreen() {
                 <Text style={[styles.chipText, active && styles.chipTextActive]}>
                   {TICKET_TAB_LABELS[tab]}
                   {tab === 'drafts' ? <Text style={styles.chipCount}>{` (${drafts.length})`}</Text> : null}
+                  {tab === 'myTickets' ? <Text style={styles.chipCount}>{` (${myOpenCount})`}</Text> : null}
                 </Text>
               </TouchableOpacity>
             );
@@ -951,7 +971,7 @@ export default function TicketsScreen() {
         >
           <Icon name="action-filter" size={12 * scaleX} color={selectedTab === 'drafts' ? '#c3cddc' : '#5a759d'} />
         </TouchableOpacity>
-      </View>
+      </Animated.View>
 
       {/* Bottom Navigation */}
       <BottomTabBar />
@@ -960,15 +980,17 @@ export default function TicketsScreen() {
 }
 
 /** The Change Status row after Priority, in order. */
-const STATUS_MENU_ORDER: TicketStatus[] = ['unsolved', 'done', 'ofo'];
+const STATUS_MENU_ORDER: TicketStatus[] = ['unsolved', 'inProgress', 'paused', 'done', 'ofo'];
 const STATUS_MENU_LABEL: Record<TicketStatus, string> = {
   inProgress: 'In Progress',
+  paused: 'Pause',
   unsolved: 'Unsolved',
   done: 'Solved',
   ofo: 'OFO',
 };
 const STATUS_MENU_ICON: Record<Exclude<TicketStatus, 'ofo'>, IconName> = {
   inProgress: 'action-in-progress',
+  paused: 'status-pause-circle',
   unsolved: 'action-thumbs-down-solid',
   done: 'action-thumbs-up-solid',
 };
@@ -980,12 +1002,18 @@ const styles = StyleSheet.create({
     backgroundColor: TICKETS_COLORS.background,
   },
   /* 4702:2175 — chips at y=157, 16 in; the filter glyph 26 wide at x=387. */
+  /*
+   * The chips sit 24 under the header (157 vs 133). The row starts at the
+   * header's edge and pads that 24, so its white covers the gap — scrolled
+   * cards no longer show between the blue and the chips (client, 2026-11-26).
+   */
   chipsRow: {
     position: 'absolute',
-    top: 157 * scaleX,
+    top: TICKETS_HEADER_HEIGHT * scaleX,
     left: 0,
     right: 0,
-    height: 46 * scaleX,
+    height: (46 + 157 - TICKETS_HEADER_HEIGHT) * scaleX,
+    paddingTop: (157 - TICKETS_HEADER_HEIGHT) * scaleX,
     flexDirection: 'row',
     alignItems: 'center',
     zIndex: 10,
@@ -1117,6 +1145,10 @@ const styles = StyleSheet.create({
     borderRadius: 25.5 * scaleX,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  /* Paused: the grey of a paused room. */
+  statusCirclePaused: {
+    backgroundColor: '#b0c0c6',
   },
   statusCirclePriority: {
     backgroundColor: '#ffebeb',

@@ -16,6 +16,7 @@ import { Icon } from '@/components/Icon';
 import { Avatar } from '@/components/ui/Avatar';
 import type { User } from '@/types';
 import StaffTabs from '@features/staff/components/StaffTabs';
+import ShiftGroupHeading from '@features/staff/components/staffList/ShiftGroupHeading';
 
 interface TicketStaffSelectorModalProps {
   visible: boolean;
@@ -121,7 +122,7 @@ export default function TicketStaffSelectorModal({
               <Text style={styles.title}>Tag staff</Text>
               <Text style={styles.subtitle} numberOfLines={1}>
                 {assignableOnly
-                  ? `${departmentName} · on shift · signed in`
+                  ? departmentName
                   : shift
                     ? `${departmentName} · ${shift} shift`
                     : departmentName}
@@ -187,14 +188,14 @@ export default function TicketStaffSelectorModal({
                 </View>
                 <Text style={styles.emptyTitle}>
                   {assignableOnly
-                    ? `Nobody in ${departmentName} is available`
+                    ? `No staff in ${departmentName}`
                     : shift
                       ? `No ${departmentName} staff on the ${shift} shift`
                       : `No staff in ${departmentName}`}
                 </Text>
                 <Text style={styles.emptyBody}>
                   {assignableOnly
-                    ? `A ticket can only go to someone on shift right now and signed in to the app, and nobody in ${departmentName} is. You can still create the ticket — it will go to the department itself.`
+                    ? `Nobody is in ${departmentName} yet. You can still create the ticket — it will go to the department itself.`
                     : shift
                     ? `Nobody in ${departmentName} is rostered on the ${shift} shift.${onShiftChange ? ' Try the other shift, or' : ''} You can still create the ticket — it will go to the department itself.`
                     : 'Nobody is assigned to this department yet, so there is no one to tag. You can still create the ticket — it will go to the department itself.'}
@@ -221,7 +222,8 @@ export default function TicketStaffSelectorModal({
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator={false}
               >
-                {filteredStaff.map((user) => {
+                {(() => {
+                const renderRow = (user: User) => {
                   const isSelected = localSelectedIds.includes(user.id);
                   return (
                     <TouchableOpacity
@@ -246,6 +248,8 @@ export default function TicketStaffSelectorModal({
                         {(user.jobTitle ?? user.role) ? (
                           <Text style={styles.role} numberOfLines={1}>
                             {user.jobTitle ?? user.role}
+                            {/* They can still be given it; they see it when they next open the app. */}
+                            {user.signedIn === false ? <Text style={styles.notSignedIn}>  ·  Not signed in</Text> : null}
                           </Text>
                         ) : null}
                       </View>
@@ -256,7 +260,29 @@ export default function TicketStaffSelectorModal({
                       </View>
                     </TouchableOpacity>
                   );
-                })}
+                };
+                  // Like the room picker: On Shift first, then the rest (Shift End).
+                  const grouped = filteredStaff.some((u) => u.onShift !== undefined);
+                  if (!grouped) return filteredStaff.map(renderRow);
+                  const on = filteredStaff.filter((u) => u.onShift);
+                  const off = filteredStaff.filter((u) => !u.onShift);
+                  return (
+                    <>
+                      {on.length > 0 ? (
+                        <View style={styles.groupHeading}>
+                          <ShiftGroupHeading state="on_shift" />
+                        </View>
+                      ) : null}
+                      {on.map(renderRow)}
+                      {off.length > 0 ? (
+                        <View style={styles.groupHeading}>
+                          <ShiftGroupHeading state="shift_end" />
+                        </View>
+                      ) : null}
+                      {off.map(renderRow)}
+                    </>
+                  );
+                })()}
               </ScrollView>
             )}
           </View>
@@ -352,6 +378,8 @@ const styles = StyleSheet.create({
     padding: 0,
   },
   shiftTabs: { paddingHorizontal: 20, paddingBottom: 8 },
+  groupHeading: { paddingHorizontal: 4 },
+  notSignedIn: { color: '#9aa7bd', fontWeight: '300' },
   clearSearch: {
     fontSize: 15,
     color: colors.text.secondary,

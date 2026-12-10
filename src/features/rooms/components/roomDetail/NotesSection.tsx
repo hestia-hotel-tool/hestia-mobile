@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { typography } from '@/theme';
 import { scaleX } from '../../constants/roomDetailStyles';
 import NoteItem from './NoteItem';
+import { PhotoViewer } from '@/components/media/PhotoViewer';
 import type { Note } from '../../types/roomDetail.types';
 
 interface NotesSectionProps {
@@ -24,18 +25,29 @@ interface NotesSectionProps {
  * note can still be written here.
  */
 export default function NotesSection({ notes, onAddPress, canDeleteNote, onDeleteNote }: NotesSectionProps) {
+  /** Every photo on the room's notes — the disc opens them (people tap the pink count). */
+  const allPhotos = notes.flatMap((n) => n.photos ?? []);
+  /** The pink count: notes written, not the photo-only reports listed with them. */
+  const noteCount = notes.filter((n) => !n.fromReport).length;
+  const [viewerOpen, setViewerOpen] = useState(false);
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <View style={styles.titleCluster}>
-          <View style={styles.disc}>
+          <Pressable
+            style={styles.disc}
+            onPress={allPhotos.length > 0 ? () => setViewerOpen(true) : undefined}
+            disabled={allPhotos.length === 0}
+            accessibilityRole={allPhotos.length > 0 ? 'button' : undefined}
+            accessibilityLabel={allPhotos.length > 0 ? `${notes.length} notes, view ${allPhotos.length} photos` : `${notes.length} notes`}
+          >
             <Icon name="action-add-note" size={16 * scaleX} color="#5a759d" />
-            {notes.length > 0 ? (
+            {noteCount > 0 ? (
               <View style={styles.badge}>
-                <Text style={styles.badgeText}>{notes.length}</Text>
+                <Text style={styles.badgeText}>{noteCount}</Text>
               </View>
             ) : null}
-          </View>
+          </Pressable>
           <Text style={styles.title}>Notes</Text>
         </View>
         {onAddPress ? (
@@ -51,9 +63,10 @@ export default function NotesSection({ notes, onAddPress, canDeleteNote, onDelet
         ) : null}
       </View>
 
+      {viewerOpen ? <PhotoViewer photos={allPhotos} startIndex={0} visible onClose={() => setViewerOpen(false)} /> : null}
       {notes.length === 0 ? <Text style={styles.empty}>No notes on this room yet.</Text> : null}
       {notes.map((note) => (
-        <NoteItem key={note.id} note={note} onDelete={onDeleteNote && canDeleteNote?.(note) ? onDeleteNote : undefined} />
+        <NoteItem key={note.id} note={note} onDelete={onDeleteNote && !note.fromReport && canDeleteNote?.(note) ? onDeleteNote : undefined} />
       ))}
     </View>
   );

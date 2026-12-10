@@ -1,12 +1,13 @@
 /** `drafts`: this user's unsent tickets, kept on the device (store/ticketDrafts). */
-export type TicketTab = 'myTickets' | 'all' | 'open' | 'closed' | 'drafts';
+export type TicketTab = 'all' | 'myTickets' | 'open' | 'closed' | 'drafts';
 
 /**
  * `ofo` = out-of-order / OFT pill (Figma 3147:87). `inProgress` is someone
  * working on it (client feedback, 2026-10-27) — still open, stored as
  * `in_progress`.
  */
-export type TicketStatus = 'done' | 'unsolved' | 'inProgress' | 'ofo';
+/** `paused`: work stopped on an In Progress ticket, to be resumed (client, 2026-11-26). */
+export type TicketStatus = 'done' | 'unsolved' | 'inProgress' | 'paused' | 'ofo';
 
 export interface TicketData {
   id: string;
@@ -15,6 +16,11 @@ export interface TicketData {
   roomNumber: string;
   /** Optional image URLs attached to this ticket (if provided by backend). */
   images?: string[];
+  /**
+   * Raised from a room checklist: the item's bundled picture
+   * (`inspection_items.image_key`), shown when the ticket has no photo of its own.
+   */
+  checklistImageKey?: string;
   /** Guest currently associated to the ticket's room (if any). */
   guest?: {
     name: string;

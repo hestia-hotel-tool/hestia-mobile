@@ -86,15 +86,28 @@ export default function RoomDetailContent({
   onHeaderHeightChange,
   onClearRefuseService,
   serviceActions,
+  departmentStatus,
+  checklistContent,
   activity = { kind: 'none' },
   showWithLinenBadge = false,
   initialTab,
+  tabRequest,
   departmentName,
 }: RoomDetailScreenProps) {
   const config = useMemo(() => getRoomTypeConfig(roomType), [roomType]);
   const cardMinHeight = config.cardHeight * scaleX;
 
   const [activeTab, setActiveTab] = useState<DetailTab>(initialTab || 'Overview');
+  /*
+   * Sent back to a tab (the ticket form's Overview / Checklist / History):
+   * follow it. Compared during render, not in an effect, so it lands in the
+   * same frame.
+   */
+  const [seenTabRequest, setSeenTabRequest] = useState(tabRequest);
+  if (tabRequest !== seenTabRequest) {
+    setSeenTabRequest(tabRequest);
+    if (initialTab) setActiveTab(initialTab);
+  }
   const statusButtonRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
 
   /*
@@ -175,6 +188,7 @@ export default function RoomDetailContent({
         onReturnLaterElapsed={onReturnLaterElapsed}
         cleaning={cleaning}
         onHeightChange={onHeaderHeightChange}
+        departmentStatus={departmentStatus}
         onClearRefuseService={onClearRefuseService}
         flagged={flagged}
         frontOfficeLabel={frontOfficeStatus === 'Stayover' ? 'Stayover' : undefined}
@@ -193,7 +207,7 @@ export default function RoomDetailContent({
       />
 
       {activeTab === 'Checklist' ? (
-        roomId ? <ChecklistSection roomId={roomId} roomNumber={roomNumber} roomCode={roomCode} /> : null
+        checklistContent ?? (roomId ? <ChecklistSection roomId={roomId} roomNumber={roomNumber} roomCode={roomCode} /> : null)
       ) : activeTab === 'Tickets' ? (
         <RoomTicketsSection
           roomId={roomId}
@@ -237,6 +251,7 @@ export default function RoomDetailContent({
                           guest={block.guest}
                           category={guestCategoryFromType(block.slot.role)}
                           credits={cleaning?.credit}
+                          roomNumber={roomNumber}
                           revealVip={vipReveal.reveal}
                           endVipReveal={vipReveal.end}
                           specialInstructions={

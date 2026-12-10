@@ -66,6 +66,8 @@ export const PERMISSIONS = {
   ROOMS_STATUS_OVERRIDE: 'rooms.status.override',
   /** Take a room out of order (with a reason) and put it back */
   ROOMS_OUT_OF_ORDER_TOGGLE: 'rooms.out_of_order.toggle',
+  /** Assign and reassign rooms to engineering technicians */
+  ROOMS_ENGINEERING_ASSIGN: 'rooms.engineering.assign',
   /** Create, edit and delete rooms, room types, floors and public areas */
   ROOMS_MANAGE: 'rooms.manage',
   /** Mark a room checked on the porter round */
@@ -100,6 +102,8 @@ export const PERMISSIONS = {
   LOST_AND_FOUND_MANAGE: 'lost_and_found.manage',
   /** See every lost & found item, not only your own from today */
   LOST_AND_FOUND_READ_ALL: 'lost_and_found.read_all',
+  /** Register a lost & found item on someone else's behalf (found by / stored by) */
+  LOST_AND_FOUND_REGISTER_OTHERS: 'lost_and_found.register_others',
 
   // Staff
   /** View staff lists and workloads */

@@ -79,13 +79,16 @@ export function canResolveTicket(access: TicketAccess, ticket: TicketRef): boole
 export function canReassignTicket(access: TicketAccess, ticket: TicketRef): boolean {
   if (access.hotelWide) return true;
   if (!ticket.departmentId) return access.canManage || (!!access.userId && ticket.createdById === access.userId);
+  // The department's leads, or the person who raised it (client, 2026-11-26).
+  if (!!access.userId && ticket.createdById === access.userId) return true;
   return access.isLead && !!access.departmentId && access.departmentId === ticket.departmentId;
 }
 
 /**
- * Who a ticket can be assigned to right now: the department's staff who are
- * on shift (roster + shift hours, hotel time) and signed in to the app
- * (migration 20261026200000). The server refuses anyone else.
+ * Who a ticket can be assigned to: everyone active in the department, as the
+ * room picker offers the whole roster (migration 20261126090000), each with
+ * whether they are on shift and signed in — the picker groups by the first
+ * and notes the second.
  */
 export async function fetchAssignableTicketStaff(
   departmentId: string,
@@ -97,7 +100,15 @@ export async function fetchAssignableTicketStaff(
     p_exclude_self: opts?.excludeSelf === true,
   });
   if (error) throw new Error(error.message || 'Could not load staff.');
-  return ((data ?? []) as { id: string; full_name: string | null; avatar_url: string | null; job_title: string | null; department: string | null }[]).map(
+  return ((data ?? []) as {
+    id: string;
+    full_name: string | null;
+    avatar_url: string | null;
+    job_title: string | null;
+    department: string | null;
+    on_shift?: boolean | null;
+    signed_in?: boolean | null;
+  }[]).map(
     (r) => ({
       id: r.id,
       name: r.full_name ?? 'Staff',
@@ -106,6 +117,8 @@ export async function fetchAssignableTicketStaff(
       role: r.job_title ?? '',
       department: r.department ?? undefined,
       avatar: r.avatar_url ?? undefined,
+      onShift: r.on_shift ?? undefined,
+      signedIn: r.signed_in ?? undefined,
     })
   );
 }

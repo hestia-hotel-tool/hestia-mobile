@@ -1,12 +1,28 @@
-import React from 'react';
-import { Platform, Pressable as RNPressable, useWindowDimensions } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  Platform,
+  Pressable as RNPressable,
+  ScrollView,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeModal as Modal } from '@/components/ui/SafeModal';
 import { BlurBackdrop } from '@/components/ui/BlurBackdrop';
 import { View, Text } from '@/tw';
 import { Icon } from '@/components/Icon';
-import { colors, typography } from '@/theme';
+import { typography } from '@/theme';
 import { vipTierLabel, type VipTier } from '@/domain/vip';
-import { INK, ROOM_CARD, cardPx } from './roomCardLayout';
+import { useToast } from '@/contexts/ToastContext';
+import { PhotoViewer } from '@/components/media/PhotoViewer';
+import {
+  VIP_STANDARD_CATEGORIES,
+  fetchVipStandards,
+  type VipStandardCategory,
+  type VipStandardPhoto,
+} from '../../services/vipStandards';
+import { ROOM_CARD, cardPx } from './roomCardLayout';
+import { VipDisc } from './GuestRow';
 
 /** Where the tapped VIP disc's ⓘ is on screen (`measureInWindow`). */
 export type VipAnchor = { x: number; y: number; width: number; height: number };
@@ -20,17 +36,17 @@ export type VipInfoPopoverProps = {
   /** Window y where the screen's header ends: the header is never blurred (client, 2026-11-06). */
   clearAbove: number;
   tier: VipTier;
-  /** The room's cleaning credits — "Use 80 credits…". */
-  credits: number;
-  /** "What are the VIP guest requirements?" — asks the assistant. */
-  onAskAssistant: () => void;
+  /** The guest's hotel code, for the disc's label. */
+  vipCode: string;
+  guestName: string;
+  /** "These are the standards for Room 201 · V1". */
+  roomNumber?: string;
 };
 
 /** The status popover's tail (StatusPopover), the same registered glyph. */
 const TAIL = { width: cardPx(37.82), height: cardPx(13.54) };
 /** Clear of the ⓘ above it. */
 const GAP = cardPx(4);
-const QUESTION = 'What are the VIP guest requirements?';
 
 /**
  * A lighter backdrop than the status popover's (client, 2026-11-06): the list
@@ -39,27 +55,35 @@ const QUESTION = 'What are the VIP guest requirements?';
  */
 const LIGHT_BLUR = { intensity: 30, androidScrimOpacity: 0.55 } as const;
 
-/**
- * Room the popover needs under the ⓘ: the gap, the tail, the panel (36 + chip
- * 28 + 20 + title 25 + 10 + two lines 44 + 40 + 20 + 16 + button 62 + 36 =
- * 337) and a margin above the tab bar. The list scrolls to make it
- * (useRevealBelow) so the popover always opens downward.
- */
-export const VIP_POPOVER_SPACE = GAP + TAIL.height + cardPx(337) + cardPx(12);
+/** Panel padding left and right (Figma 4873:147: the grid 15 in from the panel). */
+const PAD = cardPx(15);
 
 /**
- * What a VIP code means — opened from a room card's VIP disc or its ⓘ.
+ * Room the popover needs under the ⓘ: the gap, the tail, the panel (Figma
+ * 4873:147, 461 tall: 28 + header 44 + 25 + tabs 48 + 15 + two rows of photos
+ * 270 + 30) and a margin above the tab bar. The list scrolls to make it
+ * (useRevealBelow) so the popover always opens downward.
+ */
+export const VIP_POPOVER_SPACE = GAP + TAIL.height + cardPx(461) + cardPx(12);
+
+/**
+ * The VIP room standard — opened from a room card's VIP disc or its ⓘ
+ * (Figma 4566:1769 / 4873:147, client 2026-12-02): how the room should look
+ * once cleaned for this guest's tier.
  *
  * A card-wide panel hanging from the ⓘ, its tail pointing up at it — always
  * downward; the list scrolls first to make room (useRevealBelow):
  *
- *   Code: V3                      the guest's tier
- *   VIP GUEST
- *   Use 80 credits and make sure  the room's credits
- *   to fulfill all the VIP guest
- *   checklist
- *   Need Assistance?
- *   (ai) What are the VIP guest requirements?   → the assistant, asked
+ *   Room Standard                         (V1)
+ *   These are the standards for Room 201 · V1
+ *   [ Bed ] Bathroom  Minibar  Extras
+ *   ▢ ▢ ▢
+ *   ▢ ▢ ▢                                 the tier's photos for that tab
+ *
+ * Photos are the hotel's, per tier (vip_room_standards). Tapping one opens it
+ * with its description below. View only: they are added and removed in
+ * Settings › VIP room standards (client, 2026-12-03). A tab with no photos
+ * tells staff to prepare it to the usual standard they know.
  *
  * Everything behind is blurred except the screen's header and the tapped
  * card's strip above the panel, so it stays clear which guest this is about.
@@ -72,8 +96,9 @@ export function VipInfoPopover({
   cropTop,
   clearAbove,
   tier,
-  credits,
-  onAskAssistant,
+  vipCode,
+  guestName,
+  roomNumber,
 }: VipInfoPopoverProps) {
   const { width: windowWidth } = useWindowDimensions();
 
@@ -155,10 +180,9 @@ export function VipInfoPopover({
           left,
           width,
           top: panelTop,
-          paddingTop: cardPx(36),
-          paddingBottom: cardPx(36),
-          paddingHorizontal: cardPx(24),
-          alignItems: 'center',
+          paddingTop: cardPx(28),
+          paddingBottom: cardPx(30),
+          paddingHorizontal: PAD,
           backgroundColor: '#ffffff',
           borderRadius: cardPx(16),
           shadowColor: '#1e2a3a',
@@ -168,103 +192,214 @@ export function VipInfoPopover({
           elevation: 10,
         }}
       >
-        <View
-          className="items-center justify-center"
-          style={{
-            height: cardPx(28),
-            paddingHorizontal: cardPx(16),
-            borderRadius: cardPx(9),
-            backgroundColor: '#e8ecf2',
-          }}
-        >
-          <Text
-            style={{
-              fontFamily: typography.fontFamily.primary,
-              fontSize: cardPx(13),
-              fontWeight: '700',
-              color: INK,
-            }}
-          >
-            Code: {vipTierLabel(tier.tier)}
-          </Text>
-        </View>
-
-        <Text
-          style={{
-            marginTop: cardPx(20),
-            fontFamily: typography.fontFamily.primary,
-            fontSize: cardPx(21),
-            fontWeight: '700',
-            color: '#000000',
-            letterSpacing: 0.3,
-          }}
-        >
-          VIP GUEST
-        </Text>
-
-        <Text
-          style={{
-            marginTop: cardPx(10),
-            maxWidth: cardPx(300),
-            textAlign: 'center',
-            fontFamily: typography.fontFamily.primary,
-            fontSize: cardPx(16),
-            lineHeight: cardPx(22),
-            fontWeight: '400',
-            color: '#1e1e1e',
-          }}
-        >
-          Use {credits} credits and make sure to fulfill all the VIP guest checklist
-        </Text>
-
-        <Text
-          style={{
-            marginTop: cardPx(40),
-            fontFamily: typography.fontFamily.primary,
-            fontSize: cardPx(16),
-            fontWeight: '700',
-            color: colors.text.pink,
-          }}
-        >
-          Need Assistance?
-        </Text>
-
-        <RNPressable
-          onPress={onAskAssistant}
-          accessibilityRole="button"
-          accessibilityLabel={`Ask the assistant: ${QUESTION}`}
-          style={({ pressed }) => ({
-            marginTop: cardPx(16),
-            alignSelf: 'stretch',
-            marginHorizontal: cardPx(6),
-            height: cardPx(62),
-            borderRadius: cardPx(31),
-            borderWidth: 1,
-            borderColor: INK,
-            flexDirection: 'row',
-            alignItems: 'center',
-            paddingHorizontal: cardPx(14),
-            gap: cardPx(12),
-            opacity: pressed ? 0.7 : 1,
-          })}
-        >
-          <Icon name="ai-assistant-mark" size={cardPx(34)} />
-          <Text
-            numberOfLines={1}
-            style={{
-              flexShrink: 1,
-              fontFamily: typography.fontFamily.primary,
-              fontSize: cardPx(14.5),
-              color: '#1e1e1e',
-            }}
-          >
-            {QUESTION}
-          </Text>
-        </RNPressable>
+        <VipRoomStandard
+          visible={visible}
+          tier={tier}
+          vipCode={vipCode}
+          guestName={guestName}
+          roomNumber={roomNumber}
+          gridWidth={width - 2 * PAD}
+        />
       </RNPressable>
     </Modal>
   );
 }
 
+/* ---------------------------------------------------------- the standard */
+
+/** Figma 4873:147: photos 129 square, 5 apart across, 6 between rows. */
+const GRID_GAP = cardPx(5);
+const ROW_GAP = cardPx(6);
+const BRAND = '#5a759d';
+
+function VipRoomStandard({
+  visible,
+  tier,
+  vipCode,
+  guestName,
+  roomNumber,
+  gridWidth,
+}: {
+  visible: boolean;
+  tier: VipTier;
+  vipCode: string;
+  guestName: string;
+  roomNumber?: string;
+  gridWidth: number;
+}) {
+  const toast = useToast();
+  const level = tier.tier;
+  const [category, setCategory] = useState<VipStandardCategory>('bed');
+  // Loaded per tier; `loaded.tier` says which, so a different tier reads as loading.
+  const [loaded, setLoaded] = useState<{ tier: number; photos: VipStandardPhoto[] } | null>(null);
+  const [viewer, setViewer] = useState<{ start: number } | null>(null);
+
+  // Back to Bed each time it opens.
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  const openKey = visible ? `${level}` : null;
+  if (openKey !== openedFor) {
+    setOpenedFor(openKey);
+    if (openKey) setCategory('bed');
+  }
+
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    fetchVipStandards(level)
+      .then((photos) => {
+        if (!cancelled) setLoaded({ tier: level, photos });
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setLoaded({ tier: level, photos: [] });
+        toast.show(e instanceof Error ? e.message : 'Please try again.', { type: 'error', title: 'Standards not loaded' });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, level, toast]);
+
+  const ready = loaded?.tier === level;
+  const photos = useMemo(
+    () => (ready ? loaded.photos.filter((p) => p.category === category) : []),
+    [ready, loaded, category]
+  );
+  const categoryLabel = VIP_STANDARD_CATEGORIES.find((c) => c.key === category)?.label ?? '';
+  const tile = Math.floor((gridWidth - 2 * GRID_GAP) / 3);
+
+  return (
+    <View>
+      {/* 4873:159 / 4873:169 / 4873:151 — the title, what it is for, the guest's VIP disc. */}
+      <View className="flex-row items-start">
+        <View style={{ flex: 1, paddingTop: cardPx(2) }}>
+          <Text style={{ fontFamily: typography.fontFamily.primary, fontSize: cardPx(16), fontWeight: '700', color: '#000000' }}>
+            Room Standard
+          </Text>
+          <Text
+            numberOfLines={2}
+            style={{
+              marginTop: cardPx(10),
+              fontFamily: typography.fontFamily.primary,
+              fontSize: cardPx(14),
+              fontWeight: '300',
+              color: '#000000',
+            }}
+          >
+            {roomNumber
+              ? `These are the standards for Room ${roomNumber} · ${vipTierLabel(level)}`
+              : `These are the standards for ${vipTierLabel(level)} rooms`}
+          </Text>
+        </View>
+        <VipDisc code={vipCode} tier={tier} name={guestName} offset={{ left: cardPx(8), top: cardPx(10) }} />
+      </View>
+
+      {/* 4873:160 — the tabs in a pale bar; the chosen one filled. */}
+      <View
+        className="flex-row items-center"
+        style={{
+          marginTop: cardPx(25),
+          height: cardPx(48),
+          borderRadius: cardPx(24),
+          backgroundColor: '#f1f6fc',
+          paddingHorizontal: cardPx(8),
+          justifyContent: 'space-between',
+        }}
+        accessibilityRole="tablist"
+      >
+        {VIP_STANDARD_CATEGORIES.map((c) => {
+          const active = c.key === category;
+          return (
+            <RNPressable
+              key={c.key}
+              onPress={() => setCategory(c.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              style={{
+                height: cardPx(31),
+                minWidth: cardPx(56),
+                paddingHorizontal: cardPx(14),
+                borderRadius: cardPx(16),
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: active ? BRAND : '#ffffff',
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontFamily: typography.fontFamily.primary,
+                  fontSize: cardPx(13),
+                  fontWeight: active ? '700' : '400',
+                  color: active ? '#ffffff' : BRAND,
+                }}
+              >
+                {c.label}
+              </Text>
+            </RNPressable>
+          );
+        })}
+      </View>
+
+      {/* 4873:170–175 — the photos, three across; two rows show, more scroll. */}
+      <View style={{ marginTop: cardPx(15), height: 2 * tile + ROW_GAP }}>
+        {!ready ? (
+          <View className="flex-1 items-center justify-center">
+            <ActivityIndicator color={BRAND} />
+          </View>
+        ) : photos.length === 0 ? (
+          <View
+            className="flex-1 items-center justify-center"
+            style={{ borderRadius: cardPx(12), backgroundColor: '#f1f6fc', paddingHorizontal: cardPx(24) }}
+          >
+            <Icon name="action-info" size={cardPx(22)} color={BRAND} />
+            <Text
+              style={{
+                marginTop: cardPx(10),
+                textAlign: 'center',
+                fontFamily: typography.fontFamily.primary,
+                fontSize: cardPx(15),
+                lineHeight: cardPx(21),
+                color: '#1e1e1e',
+              }}
+            >
+              No {categoryLabel.toLowerCase()} photos for {vipTierLabel(level)} yet.{'\n'}Prepare it to the usual {vipTierLabel(level)} standard you know.
+            </Text>
+          </View>
+        ) : (
+          <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled>
+            <View className="flex-row flex-wrap" style={{ columnGap: GRID_GAP, rowGap: ROW_GAP }}>
+              {photos.map((photo, index) => (
+                <RNPressable
+                  key={photo.id}
+                  onPress={() => setViewer({ start: index })}
+                  accessibilityRole="imagebutton"
+                  accessibilityLabel={`${categoryLabel} standard photo ${index + 1} of ${photos.length}`}
+                  accessibilityHint="Opens the photo with its description"
+                >
+                  <Image
+                    source={{ uri: photo.url }}
+                    style={{ width: tile, height: tile, borderRadius: cardPx(4), backgroundColor: '#eef1f5' }}
+                    resizeMode="cover"
+                  />
+                </RNPressable>
+              ))}
+            </View>
+          </ScrollView>
+        )}
+      </View>
+
+      {viewer ? (
+        <PhotoViewer
+          key={viewer.start}
+          photos={photos.map((p) => p.url)}
+          captions={photos.map((p) => p.description)}
+          startIndex={viewer.start}
+          visible
+          onClose={() => setViewer(null)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 export default VipInfoPopover;
-export { QUESTION as VIP_ASSISTANT_QUESTION };

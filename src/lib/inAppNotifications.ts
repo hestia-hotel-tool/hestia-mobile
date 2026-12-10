@@ -33,7 +33,22 @@ export const TASK_NOTIFICATION_TYPES = [
   'room_return_due',
   'room_return_overdue',
   'ticket_assigned',
+  // Staff registered a lost & found item: their superiors (migration 20261202090000).
+  'lost_found_registered',
+  // Taken off a ticket — unassigned or reassigned (migration 20261128090000).
+  'ticket_unassigned',
   'ticket_tag',
+  // Engineering checklist (Figma 4783:2223): to the leads.
+  'checklist_submitted',
+  'ticket_created',
+  // The person who raised a ticket hears it was solved (migration 20261124090000).
+  'ticket_solved',
+  // Engineering's room round (migration 20261120110000): to the leads, and the
+  // technician's priority notice.
+  'eng_room_started',
+  'eng_room_paused',
+  'eng_room_checked',
+  'eng_room_priority',
 ] as const;
 
 /** The task types that are about a room — read by opening that room. */
@@ -61,6 +76,11 @@ export const ROOM_TASK_NOTIFICATION_TYPES = [
   'room_return_later',
   'room_return_due',
   'room_return_overdue',
+  'checklist_submitted',
+  'eng_room_started',
+  'eng_room_paused',
+  'eng_room_checked',
+  'eng_room_priority',
 ] as const;
 
 const badgeInvalidateListeners = new Set<() => void>();

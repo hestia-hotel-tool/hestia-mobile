@@ -196,7 +196,15 @@ export function useStatusPopoverAnchor({
       if (cancelled) return;
       const cardTop = card ? card.y : pill.y;
       const floor = liftFloor ?? topInset + 96;
-      const moveUp = Math.min(overflow, Math.max(0, cardTop - floor));
+      /*
+       * Lift until the whole sheet fits, as far as the *pill* reaching the
+       * floor — not the card's top. A tall card (two guests) used to stop the
+       * lift early, and the sheet then scrolled inside, hiding Promise Time
+       * (client, 2026-11-26: "this drop down should always show everything at
+       * once"). The card's top may slide under the header; the pill and the
+       * sheet stay in view.
+       */
+      const moveUp = Math.min(overflow, Math.max(0, cardTop - floor, pill.y - floor));
 
       if (moveUp <= 0) {
         restoreScrollY.current = 0;
@@ -240,7 +248,9 @@ export function useStatusPopoverAnchor({
   return {
     room,
     anchor,
-    blurTop: cardRect ? cardRect.y + cardRect.height : null,
+    // The card stays sharp; if it could not be measured after a lift, at least
+    // down to its pill — not the whole list blurred from the header.
+    blurTop: cardRect ? cardRect.y + cardRect.height : anchor ? anchor.y + anchor.height + 4 * scaleX : null,
     isOpen: room != null,
     overlayActive: pendingRoom != null || room != null,
     open,

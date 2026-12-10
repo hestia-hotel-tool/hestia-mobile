@@ -15,7 +15,10 @@ import type { ShiftType , CategorySection } from '../types/home.types';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { userProfileFromSession } from '@features/account/services/user';
 import { useUserStore } from '@features/account/store/useUserStore';
-import { getDistinctAssignedRoomIdsOrderedByAssignmentCreatedAt, getRoomNumbersByIds } from '@features/rooms/services/rooms';
+import { assignRoomsToStaff, getDistinctAssignedRoomIdsOrderedByAssignmentCreatedAt, getRoomNumbersByIds, unassignRoomsFromStaff } from '@features/rooms/services/rooms';
+import { useAssigneeMenu, type AnchorRect } from '@/components/assignment/useAssigneeMenu';
+import ReassignModal from '@features/rooms/components/roomDetail/ReassignModal';
+import { useAssignmentDepartment } from '@/domain/useAssignmentDepartment';
 import { useRoomsStore } from '@features/rooms/store/useRoomsStore';
 import { LoadingOverlay } from '@/components/feedback/LoadingOverlay';
 import type { } from '@/types/more.types';
@@ -214,6 +217,12 @@ export default function HomeScreen() {
   // reaches here, so this lookup cannot come back undefined.
   const chrome = HOME_CHROME[homeVariant];
   const toast = useToast();
+  /** Engineering → Assign Floor: the floor being given to a technician, while the picker is open. */
+  const assignment = useAssignmentDepartment();
+  const [floorToAssign, setFloorToAssign] = useState<{ label: string; roomIds: string[] } | null>(null);
+  /** An assigned floor's Reassign Floor / Unassign menu (useAssigneeMenu). */
+  const floorMenu = useAssigneeMenu();
+  const showFloorMenu = floorMenu.show;
 
   /*
    * Engineering and In Room Dining read the same dashboard over their own
@@ -897,10 +906,70 @@ export default function HomeScreen() {
     [filterCounts.floors]
   );
 
+  /** Each floor's technicians (Engineering), most rooms first — shown on its row. */
+  const assigneesByFloor = useMemo(() => {
+    const roomsPM = roomsForHome.roomsPM ?? [];
+    const usePMRooms = homeData.selectedShift === 'PM' && roomsPM.length > 0;
+    const source = usePMRooms ? roomsPM : (roomsForHome.rooms ?? []);
+    const byFloor = new Map<string, Map<string, { name: string; avatar?: string; rooms: number }>>();
+    for (const room of source) {
+      const tech = room.assignees?.engineering;
+      const floor = getFloorFromRoomNumber(room.roomNumber);
+      if (!tech?.userId || floor === null) continue;
+      const people = byFloor.get(String(floor)) ?? new Map();
+      const entry = people.get(tech.userId) ?? { name: tech.name, avatar: tech.avatar, rooms: 0 };
+      entry.rooms += 1;
+      people.set(tech.userId, entry);
+      byFloor.set(String(floor), people);
+    }
+    const out = new Map<string, { name: string; avatar?: string; others: number }>();
+    for (const [floor, people] of byFloor) {
+      const sorted = [...people.values()].sort((a, b) => b.rooms - a.rooms);
+      out.set(floor, { name: sorted[0].name, avatar: sorted[0].avatar, others: sorted.length - 1 });
+    }
+    return out;
+  }, [roomsForHome, homeData.selectedShift]);
+
+  /** Each floor's technicians and the rooms each holds there — what Unassign takes back. */
+  const holdersByFloor = useMemo(() => {
+    const roomsPM = roomsForHome.roomsPM ?? [];
+    const usePMRooms = homeData.selectedShift === 'PM' && roomsPM.length > 0;
+    const source = usePMRooms ? roomsPM : (roomsForHome.rooms ?? []);
+    const byFloor = new Map<string, Map<string, string[]>>();
+    for (const room of source) {
+      const tech = room.assignees?.engineering;
+      const floor = getFloorFromRoomNumber(room.roomNumber);
+      if (!tech?.userId || floor === null || !room.id) continue;
+      const people = byFloor.get(String(floor)) ?? new Map<string, string[]>();
+      people.set(tech.userId, [...(people.get(tech.userId) ?? []), room.id]);
+      byFloor.set(String(floor), people);
+    }
+    return byFloor;
+  }, [roomsForHome, homeData.selectedShift]);
+
+  /** The shift's rooms by floor — what Assign Floor gives a technician. */
+  const roomIdsByFloor = useMemo(() => {
+    const roomsPM = roomsForHome.roomsPM ?? [];
+    const usePMRooms = homeData.selectedShift === 'PM' && roomsPM.length > 0;
+    const source = usePMRooms ? roomsPM : (roomsForHome.rooms ?? []);
+    const byFloor = new Map<string, string[]>();
+    for (const room of source) {
+      const floor = getFloorFromRoomNumber(room.roomNumber);
+      if (floor === null || !room.id) continue;
+      const key = String(floor);
+      byFloor.set(key, [...(byFloor.get(key) ?? []), room.id]);
+    }
+    return byFloor;
+  }, [roomsForHome, homeData.selectedShift]);
+
   const floorRows: FloorRow[] = useMemo(() => {
     if (!chrome.floors) return [];
-    const assignSoon = () =>
-      toast.show('Assigning floors is coming soon.', { type: 'info', title: 'Assign Floor' });
+    // Assigning is the leads' (Director, Supervisors); technicians get View Rooms only.
+    const canAssignFloors = assignment.key === 'engineering' && assignment.canAssign;
+    // Levels without rooms (Kitchen, Spa…) will have their own checklists; rooms first (user, 2026-11-20).
+    const assignSoon = canAssignFloors
+      ? () => toast.show('Kitchen, Spa and the other areas come next — for now, floors with rooms.', { type: 'info', title: 'Assign Floor' })
+      : undefined;
     // View Rooms opens the Rooms tab on that floor (its floor bar, Figma 4684:62).
     const roomFloors = roomFloorOptions.map(({ label, count }) => ({
       label,
@@ -915,14 +984,63 @@ export default function HomeScreen() {
             floors: { all: false, [label]: true },
           },
         } as any),
-      onAssign: assignSoon,
+      // Every room on the floor to one technician, for the shift on screen.
+      // Nobody on it → the picker; someone → Reassign Floor / Unassign (the
+      // app-wide workflow, client 2026-11-28).
+      onAssign: canAssignFloors
+        ? (anchor: AnchorRect | null) => {
+            const pick = () => setFloorToAssign({ label, roomIds: roomIdsByFloor.get(label) ?? [] });
+            const holders = holdersByFloor.get(label);
+            const who = assigneesByFloor.get(label);
+            if (!holders || holders.size === 0 || !who) {
+              pick();
+              return;
+            }
+            showFloorMenu({
+              anchor,
+              what: `Floor ${label}`,
+              assigneeName: who.others > 0 ? null : who.name,
+              reassignLabel: 'Reassign Floor',
+              onReassign: pick,
+              onUnassign: async () => {
+                const shift = homeData.selectedShift === 'PM' ? 'PM' : 'AM';
+                for (const [userId, roomIds] of holders) {
+                  await unassignRoomsFromStaff(roomIds, userId, shift, 'engineering');
+                }
+                await fetchRooms(effectiveShift, { force: true, silent: true });
+              },
+            });
+          }
+        : undefined,
+      assignee: assigneesByFloor.get(label),
     }));
     const levelsWithoutRooms: FloorRow[] = [
       { label: '-2', caption: 'Kitchen, HSK Office', onAssign: assignSoon },
       { label: '-1', caption: 'Technical Room', onAssign: assignSoon },
     ];
     return [...roomFloors, ...levelsWithoutRooms];
-  }, [chrome.floors, roomFloorOptions, navigation, homeData.selectedShift, toast]);
+  }, [chrome.floors, roomFloorOptions, navigation, homeData.selectedShift, toast, assignment.key, assignment.canAssign, roomIdsByFloor, assigneesByFloor, holdersByFloor, showFloorMenu, fetchRooms, effectiveShift]);
+
+  const handleFloorTechnicianSelect = async (staffId: string, member?: { name?: string }) => {
+    const floor = floorToAssign;
+    setFloorToAssign(null);
+    if (!floor) return;
+    if (floor.roomIds.length === 0) {
+      toast.show(`Floor ${floor.label} has no rooms to assign.`, { type: 'error' });
+      return;
+    }
+    const shift = homeData.selectedShift === 'PM' ? 'PM' : 'AM';
+    try {
+      await assignRoomsToStaff(floor.roomIds, staffId, shift, 'engineering');
+      toast.show(
+        `${floor.roomIds.length} ${floor.roomIds.length === 1 ? 'room' : 'rooms'} on floor ${floor.label} assigned${member?.name ? ` to ${member.name}` : ''} (${shift}).`,
+        { type: 'success', title: 'Floor assigned' }
+      );
+      await fetchRooms(effectiveShift, { force: true, silent: true });
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : 'The floor could not be assigned.', { type: 'error', duration: 4500 });
+    }
+  };
 
   /*
    * What this Home shows, for the assistant: "I can read 18 on my Home screen"
@@ -1145,6 +1263,11 @@ export default function HomeScreen() {
               <>
                 <View style={{ paddingTop: 12 * scaleX, paddingBottom: 24 * scaleX }}>
                   {chrome.ticketsTitle ? <Text style={[styles.ticketDashboardTitle]}>Tickets Overview</Text> : null}
+                  {/*
+                    Each circle opens the tickets it counted: the department's, not
+                    only the viewer's (Tom saw Sara's Engineering tickets counted
+                    here, then an empty list — it was filtered to "assigned to me").
+                  */}
                   <TicketsOverviewCard
                     total={ticketCounts.total}
                     priority={ticketCounts.priority}
@@ -1153,32 +1276,28 @@ export default function HomeScreen() {
                     outOfOrder={ticketCounts.outOfOrder}
                     onPressPriority={() => {
                       navigation.navigate('(tickets)/index' as any, {
-                        initialTab: 'myTickets',
-                        assignedToMeOnly: true,
+                        initialTab: 'all',
                         category: ticketDepartment ?? undefined,
                         statusFilter: 'priority',
                       });
                     }}
                     onPressUnsolved={() => {
                       navigation.navigate('(tickets)/index' as any, {
-                        initialTab: 'myTickets',
-                        assignedToMeOnly: true,
+                        initialTab: 'all',
                         category: ticketDepartment ?? undefined,
                         statusFilter: 'unsolved',
                       });
                     }}
                     onPressSolved={() => {
                       navigation.navigate('(tickets)/index' as any, {
-                        initialTab: 'myTickets',
-                        assignedToMeOnly: true,
+                        initialTab: 'all',
                         category: ticketDepartment ?? undefined,
                         statusFilter: 'done',
                       });
                     }}
                     onPressOutOfOrder={() => {
                       navigation.navigate('(tickets)/index' as any, {
-                        initialTab: 'myTickets',
-                        assignedToMeOnly: true,
+                        initialTab: 'all',
                         category: ticketDepartment ?? undefined,
                         statusFilter: 'ofo',
                       });
@@ -1392,6 +1511,19 @@ export default function HomeScreen() {
         onFilterIconPress={handleFilterPress}
         selectedShift={homeData.selectedShift}
         headerHeight={headerBottom}
+      />
+
+      {floorMenu.element}
+      {/* Engineering → Assign Floor: pick the technician who takes every room on it. */}
+      <ReassignModal
+        visible={!!floorToAssign}
+        onClose={() => setFloorToAssign(null)}
+        onStaffSelect={(staffId, member) => void handleFloorTechnicianSelect(staffId, member)}
+        onAutoAssign={() => {}}
+        title={floorToAssign ? `Assign Floor ${floorToAssign.label}` : undefined}
+        showAutoAssign={false}
+        shift={homeData.selectedShift === 'PM' ? 'PM' : 'AM'}
+        assignmentDepartment="engineering"
       />
     </View>
   );

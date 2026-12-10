@@ -7,7 +7,7 @@ export type TaskMeta = {
   /** Glyph height inside the 44 disc, in design px. */
   iconSize: number;
   /** Where the task leads, if anywhere. */
-  target: 'room' | 'tickets';
+  target: 'room' | 'tickets' | 'lost_and_found';
   /** The disc's colour — the state's own colour across the app (status pills, header). */
   colour: string;
   /** The glyph's colour; white unless the disc is pale. */
@@ -54,7 +54,21 @@ const META: Record<string, TaskMeta> = {
   room_return_overdue: { label: 'Return later missed', icon: 'action-return-later', iconSize: 20, target: 'room', colour: '#f92424' },
   // Figma 4378:174: a ticket is red.
   ticket_assigned: { label: 'Ticket assigned', icon: 'nav-tickets', iconSize: 20, target: 'tickets', colour: '#f92424' },
+  // Taken off a ticket: the ticket's red, paled — as Room unassigned is the brand blue.
+  ticket_unassigned: { label: 'Ticket unassigned', icon: 'nav-tickets', iconSize: 20, target: 'tickets', colour: '#fee6e6', glyph: '#f92424' },
   ticket_tag: { label: 'Tagged on a ticket', icon: 'nav-tickets', iconSize: 20, target: 'tickets', colour: '#f92424' },
+  // Figma 4783:2223: a submitted checklist is the green thumbs-up; a ticket made from it is red.
+  checklist_submitted: { label: 'Checklist submitted', icon: 'action-thumbs-up-solid', iconSize: 20, target: 'room', colour: '#41d541' },
+  ticket_created: { label: 'Ticket created', icon: 'nav-tickets', iconSize: 20, target: 'tickets', colour: '#f92424' },
+  // Green, as a solved ticket's status pill.
+  ticket_solved: { label: 'Ticket solved', icon: 'action-thumbs-up-solid', iconSize: 20, target: 'tickets', colour: '#41d541' },
+  // Lost & Found: the Stored yellow, with the basket (client, 2026-12-02).
+  lost_found_registered: { label: 'Item registered', icon: 'nav-lost-found', iconSize: 20, target: 'lost_and_found', colour: '#f0be1b' },
+  // Engineering's round, in its own status colours and glyphs (DEPARTMENT_STATUS_APPEARANCE).
+  eng_room_started: { label: 'Check started', icon: 'action-time-reset', iconSize: 22, target: 'room', colour: '#F0BE1B' },
+  eng_room_paused: { label: 'Check paused', icon: 'status-pause-circle', iconSize: 24, target: 'room', colour: '#b0c0c6' },
+  eng_room_checked: { label: 'Room checked', icon: 'action-thumbs-up', iconSize: 20, target: 'room', colour: '#41d541' },
+  eng_room_priority: { label: 'Priority room', icon: 'action-priority', iconSize: 20, target: 'room', colour: '#ffebeb', glyph: '#f92424' },
 };
 
 /** Whether a type has its own entry above (rather than the generic "Task"). */
@@ -86,6 +100,23 @@ export function taskHeadline(type: string, title: string, body: string): string 
     const verb = said === 'cleaned' ? 'Cleaned' : said === 'inspected' ? 'Inspected' : said;
     return `${firstName(actor[1])} ${verb} ${room ?? ''}`.trim();
   }
+  // Figma 4783:2223 keeps the whole name: "Martin Loose submitted Checklist Room 201",
+  // "Martin Loose Created a ticket Room 201".
+  const checklist = body.match(/^(.+?)\s+submitted the checklist for Room/i);
+  if (type === 'checklist_submitted' && checklist) return `${checklist[1]} submitted Checklist Room ${room ?? ''}`.trim();
+  // Engineering's round, in the same short form: "Ivan started checking 301",
+  // "Ivan paused 301", "Ivan Checked 301".
+  const round = body.match(/^(.+?)\s+(started checking|paused the check of|finished checking)\s+Room/i);
+  if (round && type.startsWith('eng_room_')) {
+    const said = round[2].toLowerCase();
+    const verb = said === 'finished checking' ? 'Checked' : said === 'paused the check of' ? 'paused' : 'started checking';
+    return `${firstName(round[1])} ${verb} ${room ?? ''}`.trim();
+  }
+  // "Mei Lin registered Laptop (FH10150)." → "Mei registered Laptop".
+  const registered = body.match(/^(.+?)\s+registered\s+(.+?)(?:\s+\([^)]*\))?\.(?:\n|$)/);
+  if (type === 'lost_found_registered' && registered) return `${firstName(registered[1])} registered ${registered[2]}`;
+  const created = body.match(/^(.+?)\s+created a ticket for Room/i);
+  if (type === 'ticket_created' && created) return `${created[1]} Created a ticket Room ${room ?? ''}`.trim();
   switch (type) {
     case 'room_flagged':
       return room ? `Room ${room} Flagged` : title;
@@ -95,6 +126,8 @@ export function taskHeadline(type: string, title: string, body: string): string 
       return 'Ticket Assigned to you';
     case 'ticket_tag':
       return 'Tagged on a ticket';
+    case 'ticket_unassigned':
+      return title === 'Ticket reassigned' ? 'Ticket Reassigned' : 'Ticket Unassigned';
     default:
       return room && !title.includes(room) ? `${title} · ${room}` : title;
   }

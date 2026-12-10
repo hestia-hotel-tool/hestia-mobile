@@ -9,6 +9,7 @@ import type { ShiftType } from '@/types/shift.types';
 import { RETURN_LATER_MODAL } from '../../constants/returnLaterModalStyles';
 import TimeSuggestionButton from './TimeSuggestionButton';
 import AssignedToSection from './AssignedToSection';
+import { useHousekeepingLists } from '../../hooks/useHousekeepingLists';
 
 const TIME_SUGGESTIONS = ['10 mins', '20 mins', '30 mins', '1 Hour'];
 const MIN_MINUTES_FROM_NOW = 5;
@@ -31,23 +32,7 @@ function getMinAllowedTime() {
   };
 }
 
-/**
- * Why housekeeping is coming back — offered as presets so the common cases are
- * one tap, with a free-text box for everything else (Figma 1121-1052 shows this
- * shape for Refuse Service; Return Later takes the same one).
- *
- * **Draft wording, for you to correct.** These are reasons to *defer* a room,
- * which is a different question from Refuse Service's "why did the guest refuse
- * service?" — "Guest Requested Privacy" is grounds for skipping the room
- * altogether, not for coming back in twenty minutes. They are a plain array
- * precisely so changing the copy is a one-line edit.
- */
-const RETURN_LATER_REASONS = [
-  'Guest Is Still in the Room',
-  'Guest Has a Do Not Disturb Sign',
-  'Guest Requested a Later Time',
-  'Waiting for Linen or Supplies',
-];
+/* The reasons are the hotel's (useHousekeepingLists → Settings in the back office); the built-in copy and why each list exists are in services/housekeepingLists.ts. */
 
 interface ReturnLaterModalProps {
   /**
@@ -91,6 +76,7 @@ export default function ReturnLaterModal({
   assignedTo,
   onReassignPress,
 }: ReturnLaterModalProps) {
+  const lists = useHousekeepingLists();
   /**
    * Shown inline, not through the app's message modal: that is a native Modal
    * mounted at the root, and iOS cannot present it over this one — it stayed
@@ -680,7 +666,7 @@ export default function ReturnLaterModal({
             <View style={styles.taskSection}>
               <Text style={styles.taskTitle}>Reason</Text>
 
-              {RETURN_LATER_REASONS.map((reason) => {
+              {lists.returnLater.map((reason) => {
                 const checked = selectedReason === reason && !customReason.trim();
                 return (
               <TouchableOpacity

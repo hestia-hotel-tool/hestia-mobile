@@ -37,10 +37,11 @@ const C = {
 const STATUS: Record<TicketStatus, { label: string; color: string }> = {
   unsolved: { label: 'Unsolved', color: '#f92424' },
   inProgress: { label: 'In Progress', color: '#e0a800' },
+  paused: { label: 'Paused', color: '#8fa1a8' },
   done: { label: 'Solved', color: '#41d541' },
   ofo: { label: 'Out of Order', color: '#a3a2a2' },
 };
-const STATUS_ORDER: TicketStatus[] = ['unsolved', 'inProgress', 'done', 'ofo'];
+const STATUS_ORDER: TicketStatus[] = ['unsolved', 'inProgress', 'paused', 'done', 'ofo'];
 
 const PRIORITY: Record<NonNullable<TicketDetail['priority']>, { label: string; color: string }> = {
   urgent: { label: 'High priority', color: '#f92424' },
@@ -267,7 +268,8 @@ export default function TicketDetailScreen() {
 
           <Text style={styles.sectionTitle}>Status</Text>
           <View style={styles.segment} accessibilityRole="radiogroup">
-            {STATUS_ORDER.map((key) => {
+            {/* Paused only around In Progress: a ticket is paused from, and resumes to, In Progress. */}
+            {STATUS_ORDER.filter((key) => key !== 'paused' || ticket.status === 'inProgress' || ticket.status === 'paused').map((key) => {
               const s = STATUS[key];
               const selected = ticket.status === key;
               const busy = pendingStatus === key;
@@ -284,7 +286,13 @@ export default function TicketDetailScreen() {
                   {busy ? (
                     <ActivityIndicator size="small" color={selected ? '#ffffff' : s.color} />
                   ) : (
-                    <Text style={[styles.segmentText, selected ? styles.segmentTextSelected : { color: s.color }]}>
+                    // One line always (client, 2026-11-26): shrinks a little rather than wrap.
+                    <Text
+                      style={[styles.segmentText, selected ? styles.segmentTextSelected : { color: s.color }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.7}
+                    >
                       {s.label}
                     </Text>
                   )}
@@ -406,7 +414,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#f1f4f9',
   },
-  segmentItem: { flex: 1, height: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  /* Sized by its label (longer ones get more room), never narrower than it needs. */
+  segmentItem: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', paddingHorizontal: 8, height: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   segmentText: { fontFamily: typography.fontFamily.primary, fontWeight: '700', fontSize: 14 },
   segmentTextSelected: { color: '#ffffff' },
   notes: { paddingVertical: 14, fontFamily: typography.fontFamily.primary, fontSize: 15, lineHeight: 22, color: C.ink },

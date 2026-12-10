@@ -5,11 +5,10 @@ import { formatDatesOfStayShort, formatGuestCountWords } from '@/utils/formattin
 import { colors } from '@/theme';
 import { vipTierFor } from '@/domain/vip';
 import { useVipTiers } from '@/store/vipTiers';
-import { useAIChatOverlay } from '@features/ai-agent';
 import GuestProfileImageModal, { type GuestImageAnchorLayout } from '@features/rooms/components/GuestProfileImageModal';
 import type { GuestInfo } from '../../types/allRooms.types';
 import { GuestKindDisc, VipDisc, type GuestRowKind } from '../roomsList/GuestRow';
-import { VipInfoPopover, VIP_POPOVER_SPACE, VIP_ASSISTANT_QUESTION, type VipAnchor } from '../roomsList/VipInfoPopover';
+import { VipInfoPopover, VIP_POPOVER_SPACE, type VipAnchor } from '../roomsList/VipInfoPopover';
 import type { MeasureAnchor, RevealBelow } from '../../hooks/useRevealBelow';
 import { guestTimeLabelForKind } from '../../utils/roomCardProps';
 
@@ -36,8 +35,10 @@ interface GuestInfoCardProps {
   category: GuestInfoCardCategory;
   /** Shown below the guest row when present (Arrival / Stayover / Turndown; not Departure). */
   specialInstructions?: string;
-  /** The room's cleaning credits, for the VIP popover's "Use 80 credits…". */
+  /** The room's cleaning credits (no longer shown in the VIP popover; kept for callers). */
   credits?: number;
+  /** For the VIP room standard's "These are the standards for Room 201". */
+  roomNumber?: string;
   /** Scrolls the screen so the VIP popover fits under the disc (useRevealBelow). */
   revealVip?: RevealBelow;
   /** The VIP popover closed: drop the reveal's padding. */
@@ -81,7 +82,7 @@ export default function GuestInfoCard({
   guest,
   category,
   specialInstructions,
-  credits = 0,
+  roomNumber,
   revealVip,
   endVipReveal,
 }: GuestInfoCardProps) {
@@ -100,7 +101,6 @@ export default function GuestInfoCard({
   // This guest's own VIP level — never the slot's inherited badge.
   const vipTiers = useVipTiers();
   const tier = guest.vipCode ? vipTierFor(guest.vipCode, vipTiers) : null;
-  const assistant = useAIChatOverlay();
   // Kept after closing so the modal fades out (see RoomListCard).
   const [vipCard, setVipCard] = useState<{
     anchor: VipAnchor;
@@ -166,7 +166,7 @@ export default function GuestInfoCard({
         <View style={styles.infoColumn}>
           <Text style={[styles.categoryLabel, { color: labelColor }]}>{category}</Text>
 
-          <Text style={styles.guestName} numberOfLines={2}>
+          <Text style={styles.guestName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
             {guest.name}
           </Text>
 
@@ -216,12 +216,9 @@ export default function GuestInfoCard({
           cropTop={vipCard?.cropTop ?? 0}
           clearAbove={vipCard?.clearAbove ?? 0}
           tier={tier}
-          credits={credits}
-          onAskAssistant={() => {
-            // Close first: iOS presents one modal at a time.
-            closeVip();
-            assistant.open(VIP_ASSISTANT_QUESTION);
-          }}
+          vipCode={String(guest.vipCode)}
+          guestName={guest.name}
+          roomNumber={roomNumber}
         />
       ) : null}
 

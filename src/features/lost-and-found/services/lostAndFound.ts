@@ -99,6 +99,9 @@ const BASE_SELECT = `
   created_at,
   found_by_id,
   registered_by_id,
+  status_changed_by_id,
+  discarded_at,
+  guest_email,
   tracking_number,
   image_url,
   photo_urls,
@@ -397,6 +400,8 @@ export async function createLostAndFoundItem(
       // The form's "Found by" — it used to be ignored and always set to the registrant.
       found_by_id: (itemData.foundedBy as string | undefined) || userId,
       registered_by_id: registeredByIdFromForm ?? userId,
+      // Who put a Stored item away (migration 20261119120000); the registrant unless the form says otherwise.
+      stored_by_id: status === 'stored' ? ((itemData.storedBy as string | undefined) || registeredByIdFromForm || userId) : null,
       found_location: foundLocation,
       room_id: selectedLocation === 'room' && selectedRoom ? selectedRoom.id ?? null : null,
       image_url: imageUrl,

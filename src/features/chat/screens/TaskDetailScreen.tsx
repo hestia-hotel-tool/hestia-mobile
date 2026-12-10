@@ -112,7 +112,14 @@ export default function TaskDetailScreen() {
             } as never),
         }
       : item && meta
-      ? meta.target === 'tickets'
+      ? meta.target === 'lost_and_found'
+        ? item.lostAndFoundId
+          ? {
+              label: 'View item',
+              go: () => router.push({ pathname: '/lost-and-found/[id]', params: { id: item.lostAndFoundId! } }),
+            }
+          : { label: 'View Lost & Found', go: () => router.navigate('/(tabs)/(lost_and_found)' as never) }
+        : meta.target === 'tickets'
         ? item.ticketId
           ? {
               label: 'View ticket',
@@ -120,10 +127,17 @@ export default function TaskDetailScreen() {
             }
           : { label: 'View tickets', go: () => router.navigate('/(tabs)/(tickets)' as never) }
         : item.roomId
-          ? {
-              label: 'View room',
-              go: () => router.push({ pathname: '/room/[roomId]', params: { roomId: item.roomId } } as never),
-            }
+          ? item.type === 'checklist_submitted'
+            ? {
+                // Straight to the submitted checklist: the report and its tickets.
+                label: 'View checklist',
+                go: () =>
+                  router.push({ pathname: '/room/[roomId]', params: { roomId: item.roomId, initialTab: 'Checklist' } } as never),
+              }
+            : {
+                label: 'View room',
+                go: () => router.push({ pathname: '/room/[roomId]', params: { roomId: item.roomId } } as never),
+              }
           : null
       : null;
 

@@ -148,7 +148,7 @@ export function GuestRow({
       </PhotoContainer>
 
       <View className="flex-1" style={{ marginLeft: guest.textGap }}>
-        <Text style={[LINE, { fontWeight: '700' }]} numberOfLines={2}>
+        <Text style={[LINE, { fontWeight: '700' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
           {name}
         </Text>
         {details.length > 0 && (
