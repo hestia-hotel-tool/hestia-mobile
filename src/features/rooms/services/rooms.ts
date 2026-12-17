@@ -7,8 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { getMyHotelId } from '@/lib/tenant';
 import { formatClockTime } from '@/utils/formatting';
 import { normalizeVipCode } from '@/domain/vip';
-import { ensureVipTiers, getVipTiers } from '@/store/vipTiers';
-import { roomClassOn, type ClassStay } from '../utils/roomClass';
+import { roomClassLabel } from '../utils/roomClass';
 import { asAssignmentDepartment, type AssignmentDepartment } from '@/domain/assignments';
 import type {
   AllRoomsScreenData,
@@ -27,6 +26,8 @@ type RoomRow = {
   id: string;
   room_number: string;
   category: string | null;
+  /** The type's class (0 = STD, 1–5 = VIP 1–5): what the card shows. */
+  room_types?: { room_class: number | null } | null;
   credit: number | null;
   linen_status: string | null;
   priority: string | null;
@@ -490,19 +491,12 @@ function mapRoomToCard(
     return Array.from(new Set(ordered)).slice(0, 2);
   })();
 
-  // STD / VIP n from the guest the room is made up for today, not the PMS type code.
-  const classStays = new Map<string, ClassStay>();
-  for (const { res, guest } of reservations) {
-    const stay = classStays.get(res.id) ?? { arrival_date: res.arrival_date, departure_date: res.departure_date, vipCodes: [] };
-    stay.vipCodes.push(guest?.vip_code);
-    classStays.set(res.id, stay);
-  }
-
   const noteCount = notesAgg?.count ?? 0;
   return {
     id: room.id,
     roomNumber: String(room.room_number ?? ''),
-    roomCategory: roomClassOn([...classStays.values()], localDateString(), getVipTiers()),
+    // STD / VIP n, the room type's class (not its PMS code).
+    roomCategory: roomClassLabel(room.room_types?.room_class),
     credit: room.credit ?? 0,
     frontOfficeStatus,
     withLinen: room.linen_status === 'with_linen',
@@ -717,7 +711,7 @@ export async function fetchAllRooms(shift: 'AM' | 'PM'): Promise<AllRoomsScreenD
     ({ data, error } = await supabase
       .from('rooms')
       .select(
-        'id, room_number, category, credit, linen_status, priority, flagged, flag_reason, special_instructions, house_keeping_status, return_later_at, return_later_reason, paused_at, refuse_service_at, refuse_service_reason, promise_time_at, cleaning_started_at, cleaning_elapsed_seconds, in_progress_started_at, dnd_at, dnd_checked_at, dnd_check_count, dnd_next_check_at, active, out_of_order_from, out_of_order_to, out_of_order_reason'
+        'id, room_number, category, credit, linen_status, priority, flagged, flag_reason, special_instructions, house_keeping_status, return_later_at, return_later_reason, paused_at, refuse_service_at, refuse_service_reason, promise_time_at, cleaning_started_at, cleaning_elapsed_seconds, in_progress_started_at, dnd_at, dnd_checked_at, dnd_check_count, dnd_next_check_at, active, out_of_order_from, out_of_order_to, out_of_order_reason, room_types(room_class)'
       )
       .order('room_number', { ascending: true }));
 
@@ -733,8 +727,7 @@ export async function fetchAllRooms(shift: 'AM' | 'PM'): Promise<AllRoomsScreenD
   };
 
   // Wave 1: rooms, and the shift id nothing depends on.
-  // The hotel's VIP tiers load alongside: each card's STD / VIP n needs them (roomClassOn).
-  const [rooms, shiftId] = await Promise.all([roomsQuery(), getShiftIdByName(shift), ensureVipTiers()]);
+  const [rooms, shiftId] = await Promise.all([roomsQuery(), getShiftIdByName(shift)]);
 
   if (rooms.length === 0) {
     return { selectedShift: shift, rooms: [], roomsPM: [] };
@@ -1560,6 +1553,8 @@ export interface FullRoomDetails {
     id: string;
     room_number: string;
     category: string | null;
+    /** The type's class (0 = STD, 1–5 = VIP 1–5); null without a type. */
+    room_class?: number | null;
     credit: number | null;
     linen_status: string | null;
     priority: string | null;
@@ -1709,12 +1704,7 @@ export function fullRoomDetailsToRoomCardData(
   return {
     id: room.id,
     roomNumber: room.room_number,
-    // STD / VIP n from the guest the room is made up for today, not the PMS type code.
-    roomCategory: roomClassOn(
-      full.reservations.map((r) => ({ arrival_date: r.arrival_date, departure_date: r.departure_date, vipCodes: r.guests.map((g) => g.vip_code) })),
-      localDateString(),
-      getVipTiers()
-    ),
+    roomCategory: roomClassLabel(room.room_class),
     credit: room.credit ?? 0,
     frontOfficeStatus,
     withLinen: room.linen_status === 'with_linen',
@@ -1776,12 +1766,10 @@ export async function fetchAllRoomsFromFullDetails(shift: 'AM' | 'PM'): Promise<
 export async function getFullRoomDetails(
   roomId?: string | readonly string[]
 ): Promise<FullRoomDetails[]> {
-  // The cards built from these show STD / VIP n (roomClassOn): the hotel's tiers, loaded once per sign-in.
-  await ensureVipTiers();
   const roomsQueryWithReturnLater = supabase
     .from('rooms')
     .select(
-      'id, room_number, category, credit, linen_status, priority, flagged, flag_reason, special_instructions, house_keeping_status, return_later_at, return_later_reason, paused_at, refuse_service_at, refuse_service_reason, promise_time_at, cleaning_started_at, cleaning_elapsed_seconds, in_progress_started_at, dnd_at, dnd_checked_at, dnd_check_count, dnd_next_check_at, active, out_of_order_from, out_of_order_to, out_of_order_reason'
+      'id, room_number, category, credit, linen_status, priority, flagged, flag_reason, special_instructions, house_keeping_status, return_later_at, return_later_reason, paused_at, refuse_service_at, refuse_service_reason, promise_time_at, cleaning_started_at, cleaning_elapsed_seconds, in_progress_started_at, dnd_at, dnd_checked_at, dnd_check_count, dnd_next_check_at, active, out_of_order_from, out_of_order_to, out_of_order_reason, room_types(room_class)'
     )
     .order('room_number', { ascending: true });
   const roomsQueryBase = supabase
@@ -2000,6 +1988,7 @@ export async function getFullRoomDetails(
       id: room.id,
       room_number: room.room_number,
       category: room.category,
+      room_class: room.room_types?.room_class ?? null,
       credit: room.credit,
       linen_status: room.linen_status,
       priority: room.priority,
