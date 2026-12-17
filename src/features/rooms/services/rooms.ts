@@ -7,6 +7,8 @@ import { supabase } from '@/lib/supabase';
 import { getMyHotelId } from '@/lib/tenant';
 import { formatClockTime } from '@/utils/formatting';
 import { normalizeVipCode } from '@/domain/vip';
+import { ensureVipTiers, getVipTiers } from '@/store/vipTiers';
+import { roomClassOn, type ClassStay } from '../utils/roomClass';
 import { asAssignmentDepartment, type AssignmentDepartment } from '@/domain/assignments';
 import type {
   AllRoomsScreenData,
@@ -488,11 +490,19 @@ function mapRoomToCard(
     return Array.from(new Set(ordered)).slice(0, 2);
   })();
 
+  // STD / VIP n from the guest the room is made up for today, not the PMS type code.
+  const classStays = new Map<string, ClassStay>();
+  for (const { res, guest } of reservations) {
+    const stay = classStays.get(res.id) ?? { arrival_date: res.arrival_date, departure_date: res.departure_date, vipCodes: [] };
+    stay.vipCodes.push(guest?.vip_code);
+    classStays.set(res.id, stay);
+  }
+
   const noteCount = notesAgg?.count ?? 0;
   return {
     id: room.id,
     roomNumber: String(room.room_number ?? ''),
-    roomCategory: room.category ?? '',
+    roomCategory: roomClassOn([...classStays.values()], localDateString(), getVipTiers()),
     credit: room.credit ?? 0,
     frontOfficeStatus,
     withLinen: room.linen_status === 'with_linen',
@@ -723,7 +733,8 @@ export async function fetchAllRooms(shift: 'AM' | 'PM'): Promise<AllRoomsScreenD
   };
 
   // Wave 1: rooms, and the shift id nothing depends on.
-  const [rooms, shiftId] = await Promise.all([roomsQuery(), getShiftIdByName(shift)]);
+  // The hotel's VIP tiers load alongside: each card's STD / VIP n needs them (roomClassOn).
+  const [rooms, shiftId] = await Promise.all([roomsQuery(), getShiftIdByName(shift), ensureVipTiers()]);
 
   if (rooms.length === 0) {
     return { selectedShift: shift, rooms: [], roomsPM: [] };
@@ -1698,7 +1709,12 @@ export function fullRoomDetailsToRoomCardData(
   return {
     id: room.id,
     roomNumber: room.room_number,
-    roomCategory: room.category ?? '',
+    // STD / VIP n from the guest the room is made up for today, not the PMS type code.
+    roomCategory: roomClassOn(
+      full.reservations.map((r) => ({ arrival_date: r.arrival_date, departure_date: r.departure_date, vipCodes: r.guests.map((g) => g.vip_code) })),
+      localDateString(),
+      getVipTiers()
+    ),
     credit: room.credit ?? 0,
     frontOfficeStatus,
     withLinen: room.linen_status === 'with_linen',
@@ -1760,6 +1776,8 @@ export async function fetchAllRoomsFromFullDetails(shift: 'AM' | 'PM'): Promise<
 export async function getFullRoomDetails(
   roomId?: string | readonly string[]
 ): Promise<FullRoomDetails[]> {
+  // The cards built from these show STD / VIP n (roomClassOn): the hotel's tiers, loaded once per sign-in.
+  await ensureVipTiers();
   const roomsQueryWithReturnLater = supabase
     .from('rooms')
     .select(
