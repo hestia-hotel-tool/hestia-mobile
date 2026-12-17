@@ -43,6 +43,7 @@ import {
 } from '../services/lostAndFound';
 import { PERMISSIONS, usePermissions, useTabBack } from '@/domain/rbac';
 import { useStorageLocations } from '../hooks/useStorageLocations';
+import { foundStay } from '../utils/foundStay';
 
 type MainTabsParamList = {
   '(home)/index': undefined;
@@ -297,7 +298,8 @@ export default function LostAndFoundScreen() {
 
       const mapped: LostAndFoundItem[] = rows.map((row) => {
         const room = (row as any).rooms;
-        const reservation = room?.reservations?.[0];
+        // The item's guest: its linked stay, else the room's stay when it was found (never a later guest).
+        const reservation = foundStay(row.linked_stay, room?.reservations, row.found_at ?? row.created_at);
         const frontOfficeStatus = String(reservation?.front_office_status ?? '').trim();
         const isArrivalDeparture = frontOfficeStatus.toLowerCase() === 'arrival/departure';
         const guestsRaw = reservation?.guests;

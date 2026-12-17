@@ -24,7 +24,7 @@ export async function fetchStaffFromSupabase(): Promise<StaffMember[]> {
 
   const { data, error } = await supabase
     .from('users')
-    .select('id, full_name, avatar_url, departments(name), roles(name), job_titles(name)');
+    .select('id, full_name, avatar_url, departments(name), roles!users_role_id_fkey(name), job_titles(name)');
 
   if (error || !data) {
     console.warn('Failed to fetch staff from Supabase', error);

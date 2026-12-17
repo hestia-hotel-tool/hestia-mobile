@@ -37,7 +37,7 @@ export async function getProfile(userId: string, sessionFallback: UserProfile): 
   try {
     const { data, error } = await supabase
       .from('users')
-      .select('full_name, avatar_url, job_titles(name), roles(name), departments(name)')
+      .select('full_name, avatar_url, job_titles(name), roles!users_role_id_fkey(name), departments(name)')
       .eq('id', userId)
       .single();
 
@@ -249,7 +249,7 @@ export async function getUsers(params?: GetUsersParams): Promise<GetUsersRespons
 
   let query = supabase
     .from('users')
-    .select('id, full_name, avatar_url, roles(name), departments(name), job_titles(name)', {
+    .select('id, full_name, avatar_url, roles!users_role_id_fkey(name), departments(name), job_titles(name)', {
       count: 'exact',
     })
     .range(from, to)
@@ -400,7 +400,7 @@ export async function getUsersByDepartment(departmentName: string, params?: Omit
 export async function getUserById(id: string): Promise<User> {
   const { data, error } = await supabase
     .from('users')
-    .select('id, full_name, avatar_url, roles(name), departments(name), job_titles(name)')
+    .select('id, full_name, avatar_url, roles!users_role_id_fkey(name), departments(name), job_titles(name)')
     .eq('id', id)
     .single();
 

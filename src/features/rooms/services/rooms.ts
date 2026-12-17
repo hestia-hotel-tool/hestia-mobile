@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { getMyHotelId } from '@/lib/tenant';
 import { formatClockTime } from '@/utils/formatting';
 import { normalizeVipCode } from '@/domain/vip';
+import { roomClassLabel } from '../utils/roomClass';
 import { asAssignmentDepartment, type AssignmentDepartment } from '@/domain/assignments';
 import type {
   AllRoomsScreenData,
@@ -25,6 +26,8 @@ type RoomRow = {
   id: string;
   room_number: string;
   category: string | null;
+  /** The type's class (0 = STD, 1–5 = VIP 1–5): what the card shows. */
+  room_types?: { room_class: number | null } | null;
   credit: number | null;
   linen_status: string | null;
   priority: string | null;
@@ -492,7 +495,8 @@ function mapRoomToCard(
   return {
     id: room.id,
     roomNumber: String(room.room_number ?? ''),
-    roomCategory: room.category ?? '',
+    // STD / VIP n, the room type's class (not its PMS code).
+    roomCategory: roomClassLabel(room.room_types?.room_class),
     credit: room.credit ?? 0,
     frontOfficeStatus,
     withLinen: room.linen_status === 'with_linen',
@@ -707,7 +711,7 @@ export async function fetchAllRooms(shift: 'AM' | 'PM'): Promise<AllRoomsScreenD
     ({ data, error } = await supabase
       .from('rooms')
       .select(
-        'id, room_number, category, credit, linen_status, priority, flagged, flag_reason, special_instructions, house_keeping_status, return_later_at, return_later_reason, paused_at, refuse_service_at, refuse_service_reason, promise_time_at, cleaning_started_at, cleaning_elapsed_seconds, in_progress_started_at, dnd_at, dnd_checked_at, dnd_check_count, dnd_next_check_at, active, out_of_order_from, out_of_order_to, out_of_order_reason'
+        'id, room_number, category, credit, linen_status, priority, flagged, flag_reason, special_instructions, house_keeping_status, return_later_at, return_later_reason, paused_at, refuse_service_at, refuse_service_reason, promise_time_at, cleaning_started_at, cleaning_elapsed_seconds, in_progress_started_at, dnd_at, dnd_checked_at, dnd_check_count, dnd_next_check_at, active, out_of_order_from, out_of_order_to, out_of_order_reason, room_types(room_class)'
       )
       .order('room_number', { ascending: true }));
 
@@ -1549,6 +1553,8 @@ export interface FullRoomDetails {
     id: string;
     room_number: string;
     category: string | null;
+    /** The type's class (0 = STD, 1–5 = VIP 1–5); null without a type. */
+    room_class?: number | null;
     credit: number | null;
     linen_status: string | null;
     priority: string | null;
@@ -1698,7 +1704,7 @@ export function fullRoomDetailsToRoomCardData(
   return {
     id: room.id,
     roomNumber: room.room_number,
-    roomCategory: room.category ?? '',
+    roomCategory: roomClassLabel(room.room_class),
     credit: room.credit ?? 0,
     frontOfficeStatus,
     withLinen: room.linen_status === 'with_linen',
@@ -1763,7 +1769,7 @@ export async function getFullRoomDetails(
   const roomsQueryWithReturnLater = supabase
     .from('rooms')
     .select(
-      'id, room_number, category, credit, linen_status, priority, flagged, flag_reason, special_instructions, house_keeping_status, return_later_at, return_later_reason, paused_at, refuse_service_at, refuse_service_reason, promise_time_at, cleaning_started_at, cleaning_elapsed_seconds, in_progress_started_at, dnd_at, dnd_checked_at, dnd_check_count, dnd_next_check_at, active, out_of_order_from, out_of_order_to, out_of_order_reason'
+      'id, room_number, category, credit, linen_status, priority, flagged, flag_reason, special_instructions, house_keeping_status, return_later_at, return_later_reason, paused_at, refuse_service_at, refuse_service_reason, promise_time_at, cleaning_started_at, cleaning_elapsed_seconds, in_progress_started_at, dnd_at, dnd_checked_at, dnd_check_count, dnd_next_check_at, active, out_of_order_from, out_of_order_to, out_of_order_reason, room_types(room_class)'
     )
     .order('room_number', { ascending: true });
   const roomsQueryBase = supabase
@@ -1982,6 +1988,7 @@ export async function getFullRoomDetails(
       id: room.id,
       room_number: room.room_number,
       category: room.category,
+      room_class: room.room_types?.room_class ?? null,
       credit: room.credit,
       linen_status: room.linen_status,
       priority: room.priority,

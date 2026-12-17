@@ -10,6 +10,7 @@ import { getMyHotelId } from '@/lib/tenant';
 import { base64ToArrayBuffer } from '@/utils/encoding';
 import type { LostAndFoundStatus } from '../types/lostAndFound.types';
 import { CLOSED_STAYS, withoutClosedStays } from '@features/rooms/services/rooms';
+import { foundStay } from '../utils/foundStay';
 
 export const LOST_AND_FOUND_BUCKET = 'lost-and-found';
 
@@ -105,6 +106,15 @@ const BASE_SELECT = `
   tracking_number,
   image_url,
   photo_urls,
+  reservation_id,
+  linked_stay:reservations!lost_and_found_items_reservation_id_fkey (
+    guests ( id, full_name, vip_code, image_url ),
+    arrival_date,
+    departure_date,
+    adults,
+    kids,
+    front_office_status
+  ),
   rooms (
     room_number,
     reservations (
@@ -547,6 +557,8 @@ const DETAIL_SELECT = `
   id, item_name, description, status, storage_location, shipped_location, found_at,
   created_at, updated_at, found_location, found_by_id, registered_by_id, tracking_number,
   image_url, photo_urls,
+  linked_stay:reservations!lost_and_found_items_reservation_id_fkey ( arrival_date, departure_date,
+    front_office_status, guests ( full_name, vip_code, image_url ) ),
   rooms ( id, room_number, reservations ( arrival_date, departure_date, front_office_status,
     guests ( full_name, vip_code, image_url ) ) )
 `;
@@ -570,7 +582,8 @@ export async function fetchLostAndFoundItemDetail(id: string): Promise<LostAndFo
   };
 
   const room = row.rooms ?? null;
-  const reservation = room?.reservations?.[0];
+  // The item's guest: its linked stay, else the room's stay when it was found (never a later guest).
+  const reservation = foundStay(row.linked_stay, room?.reservations, row.found_at ?? row.created_at);
   const guestsRaw = reservation?.guests;
   const guests = Array.isArray(guestsRaw) ? guestsRaw : guestsRaw ? [guestsRaw] : [];
   const g = guests[0];
