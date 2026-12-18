@@ -7,6 +7,7 @@ import { colors, typography } from '@/theme';
 import { ROOM_CARD, cardPx } from './roomCardLayout';
 import { VIP_NEUTRAL, vipTierLabel, type VipTier } from '@/domain/vip';
 import type { MeasureAnchor } from '../../hooks/useRevealBelow';
+import { GUEST_DEFAULT_PHOTO } from '../../constants/guestPhoto';
 
 /**
  * Which mark sits on the guest photo's corner. Derived from the reservation,
@@ -140,7 +141,8 @@ export function GuestRow({
       >
         {/* Android does not clip children to borderRadius — hence overflow. */}
         <View className="h-full w-full overflow-hidden bg-surface-secondary" style={{ borderRadius: guest.photoRadius }}>
-          {imageUrl ? <Image source={{ uri: imageUrl }} className="h-full w-full" contentFit="cover" /> : null}
+          {/* Without a photo, the default person (a PMS such as Mews sends none). */}
+          <Image source={imageUrl ? { uri: imageUrl } : GUEST_DEFAULT_PHOTO} className="h-full w-full" contentFit="cover" />
         </View>
         <View className="absolute" style={{ right: -cardPx(badge.right), bottom: -cardPx(badge.bottom) }}>
           <KindDisc badge={badge} size={cardPx(badge.size)} />

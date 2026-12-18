@@ -3,11 +3,11 @@ import { Image, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react
 
 import { Icon } from '@/components/Icon';
 import { typography } from '@/theme';
-import { getInitialsFromFullName } from '@/utils/formatting';
 import type { RoomPickerRoom } from '../../types/roomPicker.types';
 import { ROOM_PICKER_LAYOUT as L } from './roomPickerLayout';
 import { GuestKindDisc } from '../roomsList/GuestRow';
 import { VipCode } from '@/components/ui/VipCode';
+import { GUEST_DEFAULT_PHOTO } from '../../constants/guestPhoto';
 
 /** "2026-10-07" -> "07/10". Blank for anything unparseable. */
 function formatDayMonth(value?: string | null): string {
@@ -99,9 +99,7 @@ export default function RoomPickerCard({
                     onError={() => setImageFailed(true)}
                   />
                 ) : (
-                  <View style={[styles.thumb, styles.thumbFallback]}>
-                    <Text style={styles.thumbInitials}>{getInitialsFromFullName(guestName)}</Text>
-                  </View>
+                  <Image source={GUEST_DEFAULT_PHOTO} style={[styles.thumb, styles.thumbFallback]} />
                 )}
                 {/* The guest's front-office badge, as on the Rooms list:
                     arrival, departure, stayover, turndown. It used to be a
@@ -278,23 +276,9 @@ function buildRoomPickerCardStyles(scaleX: number) {
       height: L.guest.thumb.size * scaleX,
       borderRadius: L.guest.thumb.radius * scaleX,
     },
-    /*
-     * A filled disc rather than a pale tile: a guest with no portrait should
-     * still read as a person at a glance, which is the same change
-     * `ui/Avatar`'s initials fallback took.
-     */
+    /** No photo, or one that fails to load: the default person. */
     thumbFallback: {
-      backgroundColor: '#5a759d',
-      alignItems: 'center',
-      justifyContent: 'center',
       overflow: 'hidden',
-    },
-    thumbInitials: {
-      fontSize: 12 * scaleX,
-      fontFamily: typography.fontFamily.primary,
-      fontWeight: '700',
-      color: '#ffffff',
-      ...androidText,
     },
     /** Node 2961:186's spot on the photo's corner. */
     kindDisc: {

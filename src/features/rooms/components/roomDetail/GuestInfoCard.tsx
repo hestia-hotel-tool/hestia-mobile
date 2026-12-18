@@ -11,6 +11,7 @@ import { GuestKindDisc, VipDisc, type GuestRowKind } from '../roomsList/GuestRow
 import { VipInfoPopover, VIP_POPOVER_SPACE, type VipAnchor } from '../roomsList/VipInfoPopover';
 import type { MeasureAnchor, RevealBelow } from '../../hooks/useRevealBelow';
 import { guestTimeLabelForKind } from '../../utils/roomCardProps';
+import { GUEST_DEFAULT_PHOTO } from '../../constants/guestPhoto';
 
 export type GuestInfoCardCategory = 'Arrival' | 'Departure' | 'Stayover' | 'Turndown';
 
@@ -143,7 +144,7 @@ export default function GuestInfoCard({
       <View style={styles.mainRow}>
         {/* Photo with the guest-kind disc on its corner — the room card's
             SVG disc (GuestKindDisc), not the old PNG arrows. Without a photo,
-            the card's grey placeholder. */}
+            the default person. */}
         <View style={styles.avatarColumn}>
           <View ref={guestImageWrapRef} collapsable={false} style={styles.avatarWrap}>
             {hasGuestImage ? (
@@ -155,7 +156,7 @@ export default function GuestInfoCard({
                 <Image source={{ uri: guest.imageUrl }} style={styles.guestImage} resizeMode="cover" />
               </TouchableOpacity>
             ) : (
-              <View style={[styles.guestImage, styles.guestImagePlaceholder]} />
+              <Image source={GUEST_DEFAULT_PHOTO} style={[styles.guestImage, styles.guestImagePlaceholder]} resizeMode="cover" />
             )}
             <View style={styles.imageBadge}>
               <GuestKindDisc kind={kind} size={22 * scaleX} />
