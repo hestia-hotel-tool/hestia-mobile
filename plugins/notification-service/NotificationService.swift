@@ -53,7 +53,10 @@ class NotificationService: UNNotificationServiceExtension {
   private func loadPicture(type: String, avatarUrl: URL?, done: @escaping (Data?) -> Void) {
     if let avatarUrl = avatarUrl {
       var request = URLRequest(url: avatarUrl)
-      request.timeoutInterval = 8
+      // The notification is held back until this returns: on a slow network
+      // a long wait made chat and announcement pushes arrive late. Past 3 s
+      // the type's bundled picture is shown instead.
+      request.timeoutInterval = 3
       URLSession.shared.dataTask(with: request) { data, response, _ in
         let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
         if let data = data, ok, !data.isEmpty {

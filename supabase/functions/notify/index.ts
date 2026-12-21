@@ -99,10 +99,24 @@ function chunk<T>(items: T[], size: number): T[][] {
   return out;
 }
 
-async function sendToExpo(messages: ExpoMessage[]): Promise<{ sent: number; failed: number; deadTokens: string[] }> {
+/**
+ * Why pushes failed, counted by Expo's error code ("InvalidCredentials",
+ * "MessageRateExceeded"…). Returned in the response, which pg_net keeps in
+ * `net._http_response`, so a failure can be read from the database without
+ * the function logs.
+ */
+type FailureCounts = Record<string, number>;
+
+async function sendToExpo(
+  messages: ExpoMessage[],
+): Promise<{ sent: number; failed: number; deadTokens: string[]; errors: FailureCounts }> {
   let sent = 0;
   let failed = 0;
   const deadTokens: string[] = [];
+  const errors: FailureCounts = {};
+  const countError = (code: string, n = 1) => {
+    errors[code] = (errors[code] ?? 0) + n;
+  };
   for (const batch of chunk(messages, EXPO_BATCH)) {
     const res = await fetch(EXPO_PUSH_URL, {
       method: "POST",
@@ -118,6 +132,7 @@ async function sendToExpo(messages: ExpoMessage[]): Promise<{ sent: number; fail
     if (!res.ok || !Array.isArray(payload.data)) {
       console.error("[notify] Expo rejected the batch", res.status, JSON.stringify(payload).slice(0, 500));
       failed += batch.length;
+      countError(`HTTP ${res.status}`, batch.length);
       continue;
     }
     // Tickets come back in the order the messages were sent.
@@ -127,11 +142,12 @@ async function sendToExpo(messages: ExpoMessage[]): Promise<{ sent: number; fail
         return;
       }
       failed++;
+      countError(ticket.details?.error ?? "Unknown");
       if (ticket.details?.error === "DeviceNotRegistered") deadTokens.push(batch[i].to);
       else console.warn("[notify] push error", ticket.details?.error ?? "", ticket.message ?? "");
     });
   }
-  return { sent, failed, deadTokens };
+  return { sent, failed, deadTokens, errors };
 }
 
 /** Words left lower-case inside a title, as the designs write them. */
@@ -291,7 +307,13 @@ Deno.serve(async (req) => {
       }).catch((e) => console.warn("[notify] could not forget dead tokens", e instanceof Error ? e.message : String(e)));
     }
 
-    return json({ ok: true, notifications: rows.length, sent: result.sent, failed: result.failed });
+    return json({
+      ok: true,
+      notifications: rows.length,
+      sent: result.sent,
+      failed: result.failed,
+      ...(result.failed > 0 ? { errors: result.errors } : {}),
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     console.error("[notify] error", message);
