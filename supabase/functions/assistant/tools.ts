@@ -32,6 +32,7 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.95.3";
+import type { ToolParam } from "./anthropic.ts";
 
 /** Hard ceiling per query, whatever the model asks for. */
 const MAX_ROWS = 60;
@@ -60,13 +61,22 @@ function houseKeepingVariants(status: string): string[] {
   return groups[key] ?? [status];
 }
 
+/** What an executor may need beyond its input: the caller's clock and rights. */
+export interface ToolContext {
+  /** IANA zone from the device; days are counted in it, not in UTC. */
+  timeZone: string;
+  permissions: Set<string>;
+}
+
 export interface ToolDefinition {
   name: string;
   description: string;
   input_schema: Record<string, unknown>;
   /** Omit to offer the tool to everyone who reached the assistant at all. */
   requiredPermission?: string;
-  execute: (db: SupabaseClient, input: Record<string, unknown>) => Promise<unknown>;
+  /** Offered when the caller holds any one of these (the tool checks per input). */
+  requiredAnyPermission?: string[];
+  execute: (db: SupabaseClient, input: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
 }
 
 /** Throwing inside an executor becomes a `tool_result` the model can recover from. */
@@ -74,6 +84,42 @@ function rows<T>(result: { data: T[] | null; error: { message?: string } | null 
   if (result.error) throw new Error(result.error.message ?? "query failed");
   return result.data ?? [];
 }
+
+/**
+ * Where each `count_by_day` metric comes from: one timestamp column, counted
+ * per local day. Every read is the caller's own, through RLS.
+ */
+const DAILY_METRICS: Record<
+  string,
+  { table: string; column: string; permission: string; filters: [string, string][] }
+> = {
+  tickets_created: { table: "tickets", column: "created_at", permission: "tab.tickets.view", filters: [] },
+  tickets_resolved: { table: "tickets", column: "resolved_at", permission: "tab.tickets.view", filters: [] },
+  rooms_flagged: {
+    table: "room_history",
+    column: "created_at",
+    permission: "rooms.read",
+    filters: [["event_type", "room_flagged"]],
+  },
+  rooms_cleaned: {
+    table: "room_assignments",
+    column: "end_time",
+    permission: "rooms.read",
+    filters: [["work_status", "completed"]],
+  },
+  lost_and_found_registered: {
+    table: "lost_and_found_items",
+    column: "found_at",
+    permission: "lost_and_found.read",
+    filters: [],
+  },
+  lost_and_found_returned: {
+    table: "lost_and_found_items",
+    column: "returned_at",
+    permission: "lost_and_found.read",
+    filters: [],
+  },
+};
 
 /**
  * Is a shift on now, by the hotel's clock? `start`/`end` are "06:00:00";
@@ -486,18 +532,104 @@ export const TOOLS: ToolDefinition[] = [
       };
     },
   },
+
+  {
+    name: "count_by_day",
+    description:
+      "Counts per day for a period, and optionally the same number of days just before it, for trends and comparisons such as 'tickets this week vs last week' or 'how many rooms were cleaned each day'. Metrics: tickets_created, tickets_resolved, rooms_flagged, rooms_cleaned (cleaning assignments completed), lost_and_found_registered (by date found), lost_and_found_returned. Days are counted in the user's time zone and end today. Use the result for show_report's chart: the period as the solid series, previous_period as the dashed one.",
+    requiredAnyPermission: ["tab.tickets.view", "rooms.read", "lost_and_found.read"],
+    input_schema: {
+      type: "object",
+      properties: {
+        metric: {
+          type: "string",
+          enum: [
+            "tickets_created",
+            "tickets_resolved",
+            "rooms_flagged",
+            "rooms_cleaned",
+            "lost_and_found_registered",
+            "lost_and_found_returned",
+          ],
+        },
+        days: { type: "integer", description: "How many days, ending today. 7 for a week (default), up to 31." },
+        compare_previous: {
+          type: "boolean",
+          description: "Also count the same number of days before the period, e.g. last week. Default true.",
+        },
+      },
+      required: ["metric"],
+    },
+    async execute(db, input, ctx) {
+      const metric = String(input.metric ?? "");
+      const source = DAILY_METRICS[metric];
+      if (!source) throw new Error(`Unknown metric: ${metric}`);
+      if (!ctx.permissions.has(source.permission)) {
+        return { error: "This user cannot see that data." };
+      }
+
+      const days = Math.min(Math.max(Math.floor(Number(input.days) || 7), 1), 31);
+      const compare = input.compare_previous !== false;
+      const span = compare ? days * 2 : days;
+
+      // Local calendar days in the caller's zone, oldest first, ending today.
+      const dayKey = (d: Date) =>
+        new Intl.DateTimeFormat("en-CA", { timeZone: ctx.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+      const weekday = (key: string) =>
+        new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" }).format(new Date(`${key}T12:00:00Z`));
+      const keys: string[] = [];
+      for (let i = span - 1; i >= 0; i -= 1) keys.push(dayKey(new Date(Date.now() - i * 86_400_000)));
+      const wanted = new Set(keys);
+
+      // A day of slack either side of the UTC range covers any time zone; the
+      // keys above decide what counts.
+      const from = new Date(Date.now() - (span + 1) * 86_400_000).toISOString();
+      let q = db.from(source.table).select(source.column).gte(source.column, from).limit(5000);
+      for (const [column, value] of source.filters) q = q.eq(column, value);
+      const data = rows(await q) as unknown as Record<string, string | null>[];
+
+      const counts = new Map(keys.map((k) => [k, 0]));
+      for (const row of data) {
+        const at = row[source.column];
+        if (!at) continue;
+        const key = dayKey(new Date(at));
+        if (wanted.has(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+
+      const toDays = (ks: string[]) => ks.map((date) => ({ date, weekday: weekday(date), count: counts.get(date) ?? 0 }));
+      const sum = (ks: string[]) => ks.reduce((n, k) => n + (counts.get(k) ?? 0), 0);
+      const current = keys.slice(-days);
+      const result: Record<string, unknown> = {
+        metric,
+        days: toDays(current),
+        total: sum(current),
+      };
+      if (compare) {
+        const previous = keys.slice(0, days);
+        const before = sum(previous);
+        result.previous_period = { days: toDays(previous), total: before };
+        result.change_percent = before > 0 ? Math.round(((sum(current) - before) / before) * 100) : null;
+      }
+      return result;
+    },
+  },
 ];
 
-/** The tools this caller may use, in Anthropic's wire shape. */
+/** The tools this caller may use. */
 export function toolsFor(permissions: string[]): ToolDefinition[] {
   const held = new Set(permissions);
-  return TOOLS.filter((t) => !t.requiredPermission || held.has(t.requiredPermission));
+  return TOOLS.filter((t) => {
+    if (t.requiredPermission && !held.has(t.requiredPermission)) return false;
+    if (t.requiredAnyPermission && !t.requiredAnyPermission.some((p) => held.has(p))) return false;
+    return true;
+  });
 }
 
-export function toWireFormat(tools: ToolDefinition[]) {
+/** In Anthropic's wire shape, in a fixed order so the cached prefix never shifts. */
+export function toWireFormat(tools: ToolDefinition[]): ToolParam[] {
   return tools.map(({ name, description, input_schema }) => ({
     name,
     description,
-    input_schema,
+    input_schema: input_schema as ToolParam["input_schema"],
   }));
 }

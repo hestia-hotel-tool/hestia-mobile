@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Platform,
   // The `src/tw` ScrollView does not forward refs, and the transcript needs
   // `scrollToEnd`, so this one list stays on the RN component.
@@ -9,15 +10,19 @@ import { SafeModal as Modal } from '@/components/ui/SafeModal';
 import { SafeKeyboardAvoidingView as KeyboardAvoidingView } from '@/components/ui/SafeKeyboardAvoidingView';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter, type Href } from 'expo-router';
 
 import { View, Text, Pressable } from '@/tw';
 import { Icon } from '@/components/Icon';
 import { colors } from '@/theme';
 import { useDesignScale } from '@/hooks/useDesignScale';
+import { useUser } from '@features/account/hooks/useUser';
 import { useAssistant } from '../hooks/useAssistant';
 import { useVoiceDictation } from '../hooks/useVoiceDictation';
-import AssistantBubble from './AssistantBubble';
+import type { AssistantButton, AssistantScreen } from '../types';
+import AssistantMessageRow from './AssistantMessageRow';
 import AssistantComposer from './AssistantComposer';
+import AssistantHistoryList from './AssistantHistoryList';
 
 interface AIChatOverlayProps {
   visible: boolean;
@@ -35,6 +40,16 @@ interface AIChatOverlayProps {
  * well, so the first attempt succeeds rather than teaching the user it is
  * useless.
  */
+/** Where an "Open …" button under an answer goes. */
+const SCREEN_ROUTES: Record<AssistantScreen, Href> = {
+  home: '/(tabs)/(home)',
+  rooms: '/(tabs)/(rooms)',
+  tickets: '/(tabs)/(tickets)',
+  lost_and_found: '/(tabs)/(lost_and_found)',
+  staff: '/(tabs)/(staff)',
+  chat: '/(tabs)/(chats)',
+};
+
 const SUGGESTIONS = [
   'How many rooms are dirty?',
   'Which rooms are flagged?',
@@ -65,8 +80,24 @@ export default function AIChatOverlay({ visible, onClose, initialQuestion, onIni
   const insets = useSafeAreaInsets();
   const s = useCallback((n: number) => n * scaleX, [scaleX]);
 
-  const { messages, isStreaming, send, retry, cancel, clear } = useAssistant();
+  const {
+    messages,
+    isStreaming,
+    conversationId,
+    isLoadingConversation,
+    send,
+    retry,
+    cancel,
+    newChat,
+    openConversation,
+    react,
+  } = useAssistant();
+  const { user } = useUser();
+  const me = useMemo(() => ({ name: user.name, avatar: user.avatar }), [user.name, user.avatar]);
+  const router = useRouter();
   const [draft, setDraft] = useState('');
+  /** The conversation, or the list of past ones. */
+  const [view, setView] = useState<'chat' | 'history'>('chat');
   const scrollRef = useRef<ScrollView>(null);
 
   const voice = useVoiceDictation({
@@ -107,6 +138,34 @@ export default function AIChatOverlay({ visible, onClose, initialQuestion, onIni
 
   const hasConversation = messages.length > 0;
 
+  const onButton = useCallback(
+    (button: AssistantButton) => {
+      if (button.type === 'open') {
+        // Close first, so the screen is what the person sees, not the sheet.
+        onClose();
+        router.navigate(SCREEN_ROUTES[button.screen]);
+      } else {
+        send(button.question);
+        scrollToEnd();
+      }
+    },
+    [onClose, router, send, scrollToEnd],
+  );
+
+  const startNewChat = useCallback(() => {
+    newChat();
+    setDraft('');
+    setView('chat');
+  }, [newChat]);
+
+  const openFromHistory = useCallback(
+    (id: string) => {
+      setView('chat');
+      void openConversation(id).then(scrollToEnd);
+    },
+    [openConversation, scrollToEnd],
+  );
+
   const header = useMemo(
     () => (
       <View
@@ -125,28 +184,28 @@ export default function AIChatOverlay({ visible, onClose, initialQuestion, onIni
           style={{ fontSize: s(15) }}
           numberOfLines={1}
         >
-          Hestia Hospitality Assistant
+          {view === 'history' ? 'Your conversations' : 'Hestia Hospitality Assistant'}
         </Text>
 
-        {hasConversation ? (
-          // A pill, well clear of ✕: side by side, a tap meant to close the
-          // assistant wiped the conversation instead (tester feedback).
-          <Pressable
-            onPress={clear}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 4 }}
-            accessibilityRole="button"
-            accessibilityLabel="Clear the conversation"
-            className="rounded-full border border-border-medium"
-            style={{ paddingHorizontal: s(12), paddingVertical: s(5), marginRight: s(14) }}
-          >
-            <Text
-              className="font-hestia-primary text-ink-accent"
-              style={{ fontSize: s(13) }}
-            >
-              Clear
-            </Text>
-          </Pressable>
-        ) : null}
+        {view === 'chat' ? (
+          <>
+            {/*
+              Pills, well clear of ✕: side by side, a tap meant to close the
+              assistant once wiped the conversation instead (tester feedback).
+              Nothing is lost now — a new chat leaves this one in History.
+            */}
+            <HeaderPill label="History" onPress={() => setView('history')} scaleX={scaleX} />
+            {hasConversation ? (
+              <HeaderPill label="New" onPress={startNewChat} scaleX={scaleX} />
+            ) : null}
+            <View style={{ width: s(6) }} />
+          </>
+        ) : (
+          <>
+            <HeaderPill label="Back to chat" onPress={() => setView('chat')} scaleX={scaleX} />
+            <View style={{ width: s(6) }} />
+          </>
+        )}
 
         <Pressable
           onPress={onClose}
@@ -162,7 +221,7 @@ export default function AIChatOverlay({ visible, onClose, initialQuestion, onIni
         </Pressable>
       </View>
     ),
-    [insets.top, s, hasConversation, clear, onClose],
+    [insets.top, s, scaleX, view, hasConversation, startNewChat, onClose],
   );
 
   return (
@@ -194,6 +253,17 @@ export default function AIChatOverlay({ visible, onClose, initialQuestion, onIni
           the transcript got zero height — the composer ended up under the
           header with the suggestions nowhere.
         */}
+        {view === 'history' ? (
+          <View style={{ flex: 1, paddingBottom: insets.bottom }}>
+            <AssistantHistoryList
+              currentId={conversationId}
+              onOpen={openFromHistory}
+              onNewChat={startNewChat}
+              onDeletedCurrent={newChat}
+              scaleX={scaleX}
+            />
+          </View>
+        ) : (
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -204,22 +274,30 @@ export default function AIChatOverlay({ visible, onClose, initialQuestion, onIni
             style={{ flex: 1 }}
             contentContainerStyle={{
               padding: s(16),
-              gap: s(16),
+              gap: s(22),
               flexGrow: 1,
-              justifyContent: hasConversation ? 'flex-start' : 'center',
+              justifyContent: hasConversation || isLoadingConversation ? 'flex-start' : 'center',
             }}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}
             onContentSizeChange={scrollToEnd}
           >
-            {hasConversation ? (
+            {isLoadingConversation ? (
+              <View style={{ paddingVertical: s(24) }}>
+                <ActivityIndicator color={colors.primary.main} />
+              </View>
+            ) : hasConversation ? (
               messages.map((message) => (
-                <AssistantBubble
+                <AssistantMessageRow
                   key={message.id}
                   message={message}
+                  me={me}
                   scaleX={scaleX}
+                  busy={isStreaming}
                   onRetry={retry}
+                  onButton={onButton}
+                  onReact={react}
                 />
               ))
             ) : (
@@ -275,7 +353,26 @@ export default function AIChatOverlay({ visible, onClose, initialQuestion, onIni
           />
           <View style={{ height: insets.bottom }} className="bg-surface-primary" />
         </KeyboardAvoidingView>
+        )}
       </View>
     </Modal>
+  );
+}
+
+function HeaderPill({ label, onPress, scaleX }: { label: string; onPress: () => void; scaleX: number }) {
+  const s = (n: number) => n * scaleX;
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      className="rounded-full border border-border-medium"
+      style={{ paddingHorizontal: s(12), paddingVertical: s(5) }}
+    >
+      <Text className="font-hestia-primary text-ink-accent" style={{ fontSize: s(13) }}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }

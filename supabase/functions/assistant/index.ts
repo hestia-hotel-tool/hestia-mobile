@@ -42,6 +42,17 @@
  * asks for data, the data is fetched as the caller, the model continues. A raw
  * passthrough of Anthropic's stream would leak that structure at the client;
  * this protocol hides it behind `status`.
+ *
+ * A5 — cards and saved conversations.
+ *   event: card    data: {"card":{...}}     a report, checklist or buttons
+ *                                            (shapes in cards.ts)
+ *   event: done    data: {"stopReason":..., "conversationId":..., "title":...,
+ *                         "messageId":...}  saved; ask the next question with
+ *                                            this conversationId to continue
+ * The app sends one `question` and the `conversationId`; the earlier turns
+ * come from the database (history.ts). The old shape — the whole transcript
+ * in `messages`, nothing saved — is still accepted, so builds already on
+ * phones keep working until they update.
  */
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
@@ -51,12 +62,16 @@ import {
 } from "https://esm.sh/@supabase/supabase-js@2.95.3";
 import {
   AnthropicError,
-  streamCompletion,
-  type AnthropicMessage,
+  streamTurn,
   type ContentBlock,
+  type MessageParam,
+  type ToolResultBlock,
+  type ToolUseBlock,
 } from "./anthropic.ts";
-import { buildSystemPrompt, type ScreenContext, type ScreenFact } from "./systemPrompt.ts";
-import { toolsFor, toWireFormat, type ToolDefinition } from "./tools.ts";
+import { buildSystemPrompt, turnContext, type ScreenContext, type ScreenFact } from "./systemPrompt.ts";
+import { toolsFor, toWireFormat, type ToolContext, type ToolDefinition } from "./tools.ts";
+import { cardFromTool, DISPLAY_TOOL_NAMES, DISPLAY_TOOLS, PROBE_CARDS, type Card } from "./cards.ts";
+import { ConversationNotFound, createConversation, loadHistory, saveExchange } from "./history.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 /**
@@ -216,9 +231,18 @@ class HttpError extends Error {
   }
 }
 
-/** The conversation the app sends up. Content is text only. */
+/**
+ * What the app sends up. Either the new shape — `question`, plus the
+ * `conversationId` to continue — or the old one, the whole transcript in
+ * `messages` (builds released before saved conversations). Content is text.
+ */
 interface AssistantRequest {
-  messages: { role: "user" | "assistant"; content: string }[];
+  /** New shape: this question; the earlier turns come from the database. */
+  question?: string;
+  /** New shape: continue this saved conversation. Omit to start one. */
+  conversationId?: string;
+  /** Old shape: the whole conversation, nothing saved. */
+  messages?: { role: "user" | "assistant"; content: string }[];
   /** IANA zone from the device, so "today" means the user's today. */
   timeZone: string;
   /**
@@ -228,14 +252,11 @@ interface AssistantRequest {
    */
   screen?: ScreenContext;
   /**
-   * Stream synthetic text instead of calling Anthropic.
+   * Stream synthetic text and sample cards instead of calling Anthropic.
    *
-   * React Native's networking is the one part of this that could not be taken
-   * on trust — chunked SSE through `expo/fetch` either works on device or the
-   * whole streaming design changes. This answers that without an API key and
-   * without spending anything, and it stays afterwards as the way to tell
-   * "the model is down" apart from "the transport is broken" from a phone in
-   * a hotel basement.
+   * Tells "the model is down" apart from "the transport is broken" from a
+   * phone in a hotel basement, and lets the app's cards be checked without an
+   * API key or credit. Nothing is saved.
    */
   probe?: boolean;
 }
@@ -267,10 +288,37 @@ function parseScreen(raw: unknown): ScreenContext | undefined {
   return facts.length > 0 ? { screen, facts } : undefined;
 }
 
+/**
+ * A cap here, not only in the app: the app is not the only thing that can
+ * call this, and an unbounded prompt is somebody else's bill.
+ */
+const MAX_CHARS = 4000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function parseRequest(body: unknown): AssistantRequest {
-  const messages = (body as AssistantRequest | null)?.messages;
+  const raw = (body ?? {}) as Partial<AssistantRequest>;
+  const common = {
+    timeZone: String(raw.timeZone ?? "UTC"),
+    screen: parseScreen(raw.screen),
+    probe: raw.probe === true,
+  };
+
+  if (typeof raw.question === "string") {
+    const question = raw.question.trim();
+    if (!question) throw new HttpError(400, "`question` is empty.");
+    if (question.length > MAX_CHARS) throw new HttpError(400, `\`question\` exceeds ${MAX_CHARS} characters.`);
+    const conversationId = raw.conversationId;
+    if (conversationId !== undefined && conversationId !== null) {
+      if (typeof conversationId !== "string" || !UUID.test(conversationId)) {
+        throw new HttpError(400, "`conversationId` is not a valid id.");
+      }
+    }
+    return { ...common, question, conversationId: conversationId ?? undefined };
+  }
+
+  const messages = raw.messages;
   if (!Array.isArray(messages) || messages.length === 0) {
-    throw new HttpError(400, "`messages` must be a non-empty array.");
+    throw new HttpError(400, "Send a `question` (or, from older app versions, `messages`).");
   }
   const cleaned = messages.map((m, i) => {
     const role = m?.role;
@@ -279,19 +327,14 @@ function parseRequest(body: unknown): AssistantRequest {
     }
     const content = String(m?.content ?? "").trim();
     if (!content) throw new HttpError(400, `messages[${i}].content is empty.`);
-    /*
-     * A cap here, not only in the app: the app is not the only thing that can
-     * call this, and an unbounded prompt is somebody else's bill.
-     */
-    if (content.length > 4000) {
-      throw new HttpError(400, `messages[${i}].content exceeds 4000 characters.`);
+    if (content.length > MAX_CHARS) {
+      throw new HttpError(400, `messages[${i}].content exceeds ${MAX_CHARS} characters.`);
     }
     return { role, content };
   });
   if (cleaned[cleaned.length - 1].role !== "user") {
     throw new HttpError(400, "The last message must be from the user.");
   }
-
   /*
    * A conversation is capped server-side as well as in the app. Every turn
    * resends the whole history, so an unbounded one grows the bill
@@ -300,14 +343,7 @@ function parseRequest(body: unknown): AssistantRequest {
   if (cleaned.length > 40) {
     throw new HttpError(400, "Conversation too long; start a new one.");
   }
-
-  const raw = body as Partial<AssistantRequest> | null;
-  return {
-    messages: cleaned,
-    timeZone: String(raw?.timeZone ?? "UTC"),
-    screen: parseScreen(raw?.screen),
-    probe: raw?.probe === true,
-  };
+  return { ...common, messages: cleaned };
 }
 
 /** One SSE frame in our app-facing protocol. */
@@ -318,45 +354,45 @@ function frame(event: string, data: unknown): Uint8Array {
 }
 
 /**
- * Synthetic deltas, no model, no key. See `AssistantRequest.probe`.
+ * Synthetic deltas and sample cards, no model, no key. See
+ * `AssistantRequest.probe`.
  *
  * The 60ms gap is not decoration: without a pause every chunk lands in one
  * network packet, which is exactly the case that would *hide* a client that
  * buffers instead of streaming.
  */
-function probeStream(): ReadableStream<Uint8Array> {
-  const words =
-    "Streaming transport is working. This text is generated by the Edge Function, not by Claude — no API key was used to produce it."
-      .split(" ");
+function probeStream(withCards: boolean): ReadableStream<Uint8Array> {
+  const text = withCards
+    ? "Rooms cleaned are up 12% on last week, with Thursday the busiest day. Three rooms are still dirty before handover.\n\n- 184 rooms cleaned this week, 26 a day on average.\n- Re-cleans fell to 6.\n- Rooms 204, 311 and 412 still need cleaning.\n\nThis is sample text from the Edge Function, not from Claude."
+    : "Streaming transport is working. This text is generated by the Edge Function, not by Claude — no API key was used to produce it.";
+  const words = text.split(" ");
   return new ReadableStream({
     async start(controller) {
       for (const word of words) {
         controller.enqueue(frame("delta", { text: word + " " }));
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 40));
       }
-      controller.enqueue(frame("done", { stopReason: "end_turn" }));
+      if (withCards) {
+        for (const card of PROBE_CARDS) {
+          controller.enqueue(frame("card", { card }));
+          await new Promise((r) => setTimeout(r, 120));
+        }
+      }
+      controller.enqueue(frame("done", { stopReason: "end_turn", conversationId: null, messageId: null }));
       controller.close();
     },
   });
 }
 
 /**
- * The real answer, forwarded delta by delta.
+ * How many times the model may call tools before answering.
  *
- * Errors after the first byte cannot become an HTTP status — the status is
- * long gone — so they are sent as an `error` event and the stream is closed
- * cleanly. The client treats a stream that ends without `done` as a failure
- * too, which covers the connection simply dropping.
+ * Each round is a full Anthropic call. A well-posed question needs one or two
+ * lookups, plus a round for its cards; a model that has got stuck will
+ * otherwise loop until the function times out, billing every turn. Eight is
+ * headroom over observed need and still a bounded worst case.
  */
-/**
- * How many times the model may ask for data before answering.
- *
- * Each round is a full Anthropic call. A well-posed question needs one or two;
- * a model that has got stuck will otherwise loop until the function times out,
- * billing every turn. Six is generous headroom over observed need and still a
- * bounded worst case.
- */
-const MAX_TOOL_ROUNDS = 6;
+const MAX_TOOL_ROUNDS = 8;
 
 /** What the user sees while a tool runs. Not the tool name, which is jargon. */
 const TOOL_STATUS: Record<string, string> = {
@@ -368,6 +404,7 @@ const TOOL_STATUS: Record<string, string> = {
   list_lost_and_found: "Checking lost and found",
   list_staff: "Checking staff",
   list_room_assignments: "Checking assignments",
+  count_by_day: "Counting by day",
 };
 
 /**
@@ -380,28 +417,23 @@ const TOOL_STATUS: Record<string, string> = {
  */
 async function runTool(
   tool: ToolDefinition | undefined,
-  block: Extract<ContentBlock, { type: "tool_use" }>,
+  block: ToolUseBlock,
   db: SupabaseClient,
-): Promise<ContentBlock> {
+  ctx: ToolContext,
+): Promise<ToolResultBlock> {
   if (!tool) {
     return {
       type: "tool_result",
       tool_use_id: block.id,
-      content: JSON.stringify({
-        error: "That tool is not available to this user.",
-      }),
+      content: JSON.stringify({ error: "That tool is not available to this user." }),
       is_error: true,
     };
   }
 
   try {
     const input = (block.input ?? {}) as Record<string, unknown>;
-    const result = await tool.execute(db, input);
-    return {
-      type: "tool_result",
-      tool_use_id: block.id,
-      content: JSON.stringify(result),
-    };
+    const result = await tool.execute(db, input, ctx);
+    return { type: "tool_result", tool_use_id: block.id, content: JSON.stringify(result) };
   } catch (e) {
     console.error(
       `[assistant] tool ${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`,
@@ -415,86 +447,160 @@ async function runTool(
   }
 }
 
-function anthropicStream(opts: {
+/** Where the answer will be saved, or null for the old no-history shape. */
+interface SaveTarget {
+  /** Continue this one; null to create it from the question on success. */
+  conversationId: string | null;
+  hotelId: string;
+  question: string;
+  context: string;
+}
+
+/**
+ * The real answer, forwarded delta by delta, cards as they are shown.
+ *
+ * Errors after the first byte cannot become an HTTP status — the status is
+ * long gone — so they are sent as an `error` event and the stream is closed
+ * cleanly. The client treats a stream that ends without `done` as a failure
+ * too, which covers the connection simply dropping.
+ *
+ * The exchange is saved only once the answer is complete: a failed or
+ * cancelled answer leaves nothing half-written in the history, and a retry
+ * does not save the question twice.
+ */
+function answerStream(opts: {
   system: string;
-  messages: AnthropicMessage[];
+  messages: MessageParam[];
   apiKey: string;
   signal: AbortSignal;
   tools: ToolDefinition[];
+  toolContext: ToolContext;
   db: SupabaseClient;
+  save: SaveTarget | null;
 }): ReadableStream<Uint8Array> {
   return new ReadableStream({
     async start(controller) {
       try {
-        const conversation: AnthropicMessage[] = [...opts.messages];
-        const wireTools = toWireFormat(opts.tools);
+        const conversation: MessageParam[] = [...opts.messages];
+        // Lookups first, then cards — a fixed list for the whole
+        // conversation, so the cached prefix never changes under it.
+        const wireTools = [...toWireFormat(opts.tools), ...DISPLAY_TOOLS];
+        const system = [{ type: "text" as const, text: opts.system, cache_control: { type: "ephemeral" as const } }];
+
+        let answerText = "";
+        const cards: Card[] = [];
+        let stopReason: string | null = null;
 
         for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
-          let stopReason: string | null = null;
           let turn: ContentBlock[] = [];
+          stopReason = null;
 
-          for await (const event of streamCompletion({
+          for await (const event of streamTurn({
             apiKey: opts.apiKey,
-            system: opts.system,
+            system,
             messages: conversation,
             tools: wireTools,
             signal: opts.signal,
           })) {
             if (event.type === "text") {
+              answerText += event.text;
               controller.enqueue(frame("delta", { text: event.text }));
-            } else if (event.type === "stop") {
+            } else {
               stopReason = event.stopReason;
               turn = event.content;
             }
           }
 
-          if (stopReason !== "tool_use") {
-            controller.enqueue(frame("done", { stopReason }));
+          if (stopReason === "refusal") {
+            controller.enqueue(frame("error", { message: "The assistant can't help with that one. Try asking another way." }));
             return;
           }
+          if (stopReason !== "tool_use") break;
 
           /*
            * Out of rounds. Tell the model so in a tool_result rather than
-           * cutting the stream — it then writes a real apology using whatever
-           * it did manage to gather, instead of the user seeing a half
-           * sentence stop dead.
+           * cutting the stream — it then writes a real answer from whatever it
+           * did manage to gather, instead of the user seeing a half sentence.
            */
           const exhausted = round === MAX_TOOL_ROUNDS;
-          const requests = turn.filter(
-            (b): b is Extract<ContentBlock, { type: "tool_use" }> => b.type === "tool_use",
-          );
+          const requests = turn.filter((b): b is ToolUseBlock => b.type === "tool_use");
 
+          // The whole turn, thinking included, exactly as it came back.
           conversation.push({ role: "assistant", content: turn });
 
-          const results: ContentBlock[] = [];
+          const results: ToolResultBlock[] = [];
           for (const request of requests) {
             if (exhausted) {
               results.push({
                 type: "tool_result",
                 tool_use_id: request.id,
-                content: JSON.stringify({
-                  error: "Too many lookups for one question. Answer with what you have.",
-                }),
+                content: JSON.stringify({ error: "Too many lookups for one question. Answer with what you have." }),
                 is_error: true,
               });
               continue;
             }
-            controller.enqueue(
-              frame("status", {
-                label: TOOL_STATUS[request.name] ?? "Looking that up",
-              }),
-            );
+
+            if (DISPLAY_TOOL_NAMES.has(request.name)) {
+              const card = cardFromTool(request.name, request.input);
+              if (card) {
+                cards.push(card);
+                controller.enqueue(frame("card", { card }));
+              }
+              results.push({
+                type: "tool_result",
+                tool_use_id: request.id,
+                content: card ? "Shown to the user." : JSON.stringify({ error: "Nothing usable to show; check the fields." }),
+                ...(card ? {} : { is_error: true }),
+              });
+              continue;
+            }
+
+            controller.enqueue(frame("status", { label: TOOL_STATUS[request.name] ?? "Looking that up" }));
             results.push(
               await runTool(
                 opts.tools.find((t) => t.name === request.name),
                 request,
                 opts.db,
+                opts.toolContext,
               ),
             );
           }
 
           conversation.push({ role: "user", content: results });
+          // Keep the text of each round apart, as it reads on screen.
+          if (answerText && !answerText.endsWith("\n")) answerText += "\n\n";
         }
+
+        let saved: { conversationId: string | null; title: string | null; messageId: string | null } = {
+          conversationId: null,
+          title: null,
+          messageId: null,
+        };
+        if (opts.save && !opts.signal.aborted) {
+          try {
+            let conversationId = opts.save.conversationId;
+            let title: string | null = null;
+            if (!conversationId) {
+              const created = await createConversation(opts.db, opts.save.hotelId, opts.save.question);
+              conversationId = created.id;
+              title = created.title;
+            }
+            const ids = await saveExchange(
+              opts.db,
+              conversationId,
+              { content: opts.save.question, context: opts.save.context },
+              { content: answerText.trim(), cards },
+            );
+            saved = { conversationId, title, messageId: ids.answerId };
+          } catch (e) {
+            // The answer is already on screen; losing it from history is not
+            // worth turning into an error after the fact.
+            console.error(`[assistant] save failed: ${e instanceof Error ? e.message : String(e)}`);
+            saved = { conversationId: opts.save.conversationId, title: null, messageId: null };
+          }
+        }
+
+        controller.enqueue(frame("done", { stopReason, ...saved }));
       } catch (e) {
         if (opts.signal.aborted) {
           // The user closed the sheet or asked something else. Not an error.
@@ -535,9 +641,13 @@ serve(async (req) => {
 
     const caller = await resolveCaller(req);
     const body = await req.json().catch(() => null);
-    const { messages, timeZone, screen, probe } = parseRequest(body);
+    const request = parseRequest(body);
 
-    if (!probe && !ANTHROPIC_API_KEY) {
+    if (request.probe) {
+      return sse(probeStream(request.question !== undefined), cors);
+    }
+
+    if (!ANTHROPIC_API_KEY) {
       /*
        * Distinct from a generic 500 so the app can say "the assistant is not
        * set up yet" instead of "something went wrong" — a deployment gap and
@@ -550,12 +660,47 @@ serve(async (req) => {
       );
     }
 
-    const system = buildSystemPrompt({
-      fullName: caller.fullName,
-      jobTitle: caller.jobTitle,
-      timeZone,
-      screen,
+    const context = turnContext({ timeZone: request.timeZone, screen: request.screen });
+    /** The question as the model receives it: this turn's context, then the words. */
+    const asTurn = (text: string): MessageParam => ({
+      role: "user",
+      content: [
+        { type: "text", text: context },
+        { type: "text", text },
+      ],
     });
+
+    let messages: MessageParam[];
+    let save: SaveTarget | null = null;
+
+    if (request.question !== undefined) {
+      if (!caller.hotelId) {
+        throw new HttpError(403, "No hotel for this user.", "Your account is not linked to a hotel yet.");
+      }
+      let history: MessageParam[] = [];
+      if (request.conversationId) {
+        try {
+          history = await loadHistory(caller.db, request.conversationId);
+        } catch (e) {
+          if (e instanceof ConversationNotFound) {
+            throw new HttpError(404, "Conversation not found.", "That conversation is no longer available. Start a new one.");
+          }
+          throw e;
+        }
+      }
+      messages = [...history, asTurn(request.question)];
+      save = {
+        conversationId: request.conversationId ?? null,
+        hotelId: caller.hotelId,
+        question: request.question,
+        context,
+      };
+    } else {
+      const transcript = request.messages ?? [];
+      messages = transcript.map((m, i): MessageParam =>
+        i === transcript.length - 1 ? asTurn(m.content) : { role: m.role, content: m.content },
+      );
+    }
 
     /*
      * Only the tools this caller's permissions allow. RLS would return nothing
@@ -565,28 +710,19 @@ serve(async (req) => {
      */
     const tools = toolsFor(caller.permissions);
 
-    const stream = probe
-      ? probeStream()
-      : anthropicStream({
-          system,
-          messages,
-          apiKey: ANTHROPIC_API_KEY,
-          signal: req.signal,
-          tools,
-          db: caller.db,
-        });
-
-    return new Response(stream, {
-      headers: {
-        ...cors,
-        "content-type": "text/event-stream; charset=utf-8",
-        "cache-control": "no-cache, no-transform",
-        connection: "keep-alive",
-        // Supabase sits behind a proxy that will otherwise buffer the whole
-        // body and defeat the point of streaming.
-        "x-accel-buffering": "no",
-      },
-    });
+    return sse(
+      answerStream({
+        system: buildSystemPrompt({ fullName: caller.fullName, jobTitle: caller.jobTitle }),
+        messages,
+        apiKey: ANTHROPIC_API_KEY,
+        signal: req.signal,
+        tools,
+        toolContext: { timeZone: request.timeZone, permissions: new Set(caller.permissions) },
+        db: caller.db,
+        save,
+      }),
+      cors,
+    );
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 500;
     const message = e instanceof Error ? e.message : String(e);
@@ -603,3 +739,17 @@ serve(async (req) => {
     return json({ error: userMessage }, { status, headers: cors });
   }
 });
+
+function sse(stream: ReadableStream<Uint8Array>, cors: Record<string, string>): Response {
+  return new Response(stream, {
+    headers: {
+      ...cors,
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      // Supabase sits behind a proxy that will otherwise buffer the whole
+      // body and defeat the point of streaming.
+      "x-accel-buffering": "no",
+    },
+  });
+}

@@ -3,36 +3,53 @@
  * The Anthropic call, and nothing else.
  *
  * Kept apart from `index.ts` so the transport (auth, SSE framing, errors) can
- * be read without the model wire format tangled through it, and so the tool
- * loop in A4 has one obvious place to live.
+ * be read without the model wire format tangled through it.
+ *
+ * ## Why the SDK, not a hand-written parser
+ *
+ * The previous version parsed Anthropic's SSE itself and kept only `text` and
+ * `tool_use` blocks. The model thinks before it answers, and on a turn that
+ * calls a tool those `thinking` blocks have to go back to the API unchanged
+ * with the tool results — dropping them breaks the lookup loop. The SDK's
+ * stream helper assembles the complete turn (`finalMessage()`), every block
+ * as the API sent it, so the loop in `index.ts` can append it verbatim.
  */
 
-export const ANTHROPIC_MODEL = "claude-sonnet-5";
-const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_VERSION = "2023-06-01";
-
-/** Enough for a thorough answer; short enough that a runaway reply is bounded. */
-export const MAX_TOKENS = 1024;
+import Anthropic from "npm:@anthropic-ai/sdk@1.23.0";
 
 /**
- * A turn. Plain text for the app's own messages; blocks once a tool round has
- * happened, because the assistant's turn then contains `tool_use` and the
- * reply to it contains `tool_result`.
+ * Same price as Claude Sonnet 5 ($2 / $10 per million tokens), with cached
+ * input at half Sonnet 5's rate — which is most of a saved conversation.
  */
-export interface AnthropicMessage {
-  role: "user" | "assistant";
-  content: string | ContentBlock[];
-}
+export const ANTHROPIC_MODEL = "claude-sonnet-5-5";
 
-export type ContentBlock =
-  | { type: "text"; text: string }
-  | { type: "tool_use"; id: string; name: string; input: unknown }
-  | {
-      type: "tool_result";
-      tool_use_id: string;
-      content: string;
-      is_error?: boolean;
-    };
+/**
+ * Room for a full analysis with cards. Thinking counts against this too, so
+ * the old 1024 cut longer answers off mid-sentence. Still a bound on what a
+ * runaway reply can cost: 8000 output tokens is $0.08 at most.
+ */
+export const MAX_TOKENS = 8000;
+
+/**
+ * `medium`: Anthropic's starting point for multistep tool use. A data question
+ * here is exactly that — look up, maybe look up again, then answer. Sonnet 5.5
+ * defaults to `high`, which thinks longer (and bills more) on every greeting.
+ */
+const EFFORT = "medium" as const;
+
+/**
+ * If the model declines in a category that another model may handle, the API
+ * retries on that model inside the same call. Hotel questions should never
+ * hit this; it is there so a false positive becomes an answer, not an error.
+ */
+const BETAS = ["server-side-fallback-2026-07-01"];
+
+export type MessageParam = Anthropic.Beta.BetaMessageParam;
+export type ContentBlock = Anthropic.Beta.BetaContentBlock;
+export type ToolUseBlock = Anthropic.Beta.BetaToolUseBlock;
+export type ToolResultBlock = Anthropic.Beta.BetaToolResultBlockParam;
+export type ToolParam = Anthropic.Beta.BetaTool;
+export type TextBlockParam = Anthropic.Beta.BetaTextBlockParam;
 
 export class AnthropicError extends Error {
   constructor(
@@ -51,9 +68,12 @@ export class AnthropicError extends Error {
  * The upstream body is deliberately not forwarded: Anthropic echoes parts of
  * the request in some errors, and the request contains the conversation.
  */
-function describeFailure(status: number): string {
+function describeFailure(status: number, message: string): string {
   if (status === 401 || status === 403) {
     return "The assistant is not configured correctly. Please tell an administrator.";
+  }
+  if (status === 400 && /credit balance/i.test(message)) {
+    return "The assistant is out of credit. Please tell an administrator.";
   }
   if (status === 429) {
     return "The assistant is busy right now. Try again in a moment.";
@@ -64,190 +84,77 @@ function describeFailure(status: number): string {
   return "The assistant could not answer that.";
 }
 
-/** One decoded event from Anthropic's stream, reduced to what we act on. */
-export type AnthropicStreamEvent =
+/** One event from a model turn, reduced to what the handler acts on. */
+export type TurnEvent =
   | { type: "text"; text: string }
   /**
-   * The turn ended. `content` is the assistant turn reassembled from the
-   * stream, which the caller appends verbatim to the conversation before
-   * replying with tool results — the API requires the exact blocks back.
+   * The turn ended. `content` is the complete assistant turn — thinking,
+   * text and tool calls exactly as sent — which the caller appends verbatim
+   * before replying with tool results.
    */
-  | {
-      type: "stop";
-      stopReason: string | null;
-      content: ContentBlock[];
-    };
+  | { type: "stop"; stopReason: string | null; content: ContentBlock[] };
+
+let client: Anthropic | null = null;
+function anthropic(apiKey: string): Anthropic {
+  // The SDK retries 429/5xx itself (twice by default), so no loop here.
+  if (!client) client = new Anthropic({ apiKey, timeout: 120_000 });
+  return client;
+}
 
 /**
- * Stream a completion, yielding text as it arrives and the assembled turn at
- * the end.
+ * Stream one model turn: text as it arrives, then the assembled turn.
  *
- * Anthropic speaks SSE and sends a turn as indexed content blocks: a block
- * opens, receives deltas, and closes. Text deltas are forwarded immediately so
- * the user sees words appear. A `tool_use` block cannot be — its arguments
- * arrive as a stream of JSON fragments (`input_json_delta`) that are not valid
- * JSON until the block closes — so those are buffered per index and parsed on
- * `content_block_stop`.
+ * `system` is passed as blocks so the caller can mark the stable part for
+ * caching; `cache_control` at the top level then caches the conversation up
+ * to its last message, which is what makes resending a saved conversation
+ * cheap (cached input is a tenth of the normal price).
  */
-export async function* streamCompletion(opts: {
+export async function* streamTurn(opts: {
   apiKey: string;
-  system: string;
-  messages: AnthropicMessage[];
-  tools?: unknown[];
+  system: TextBlockParam[];
+  messages: MessageParam[];
+  tools: ToolParam[];
   signal?: AbortSignal;
-}): AsyncGenerator<AnthropicStreamEvent> {
-  let res: Response;
+}): AsyncGenerator<TurnEvent> {
+  let finalMessage: Anthropic.Beta.BetaMessage;
   try {
-    res = await fetch(ANTHROPIC_URL, {
-      method: "POST",
-      signal: opts.signal,
-      headers: {
-        "x-api-key": opts.apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
+    const stream = anthropic(opts.apiKey).beta.messages.stream(
+      {
         model: ANTHROPIC_MODEL,
         max_tokens: MAX_TOKENS,
+        betas: BETAS,
+        fallbacks: "default",
+        thinking: { type: "adaptive" },
+        output_config: { effort: EFFORT },
+        cache_control: { type: "ephemeral" },
         system: opts.system,
         messages: opts.messages,
-        ...(opts.tools && opts.tools.length > 0 ? { tools: opts.tools } : {}),
-        stream: true,
-      }),
-    });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new AnthropicError(502, `network: ${msg}`, describeFailure(502));
-  }
-
-  if (!res.ok || !res.body) {
-    // Read the body for the log only — see `describeFailure`.
-    const detail = await res.text().catch(() => "");
-    throw new AnthropicError(
-      res.status,
-      `anthropic ${res.status}: ${detail.slice(0, 500)}`,
-      describeFailure(res.status),
+        ...(opts.tools.length > 0 ? { tools: opts.tools } : {}),
+      },
+      { signal: opts.signal },
     );
-  }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  /** Blocks under construction, by the index Anthropic assigns them. */
-  const open = new Map<
-    number,
-    { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; json: string }
-  >();
-  /** The finished turn, in arrival order, to hand back at `stop`. */
-  const assembled: ContentBlock[] = [];
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      /*
-       * SSE frames are separated by a blank line, and a chunk can split one
-       * anywhere — including mid-UTF-8, which is why the decoder is streaming.
-       * Everything up to the last separator is complete; the remainder stays
-       * buffered.
-       */
-      let sep: number;
-      while ((sep = buffer.indexOf("\n\n")) !== -1) {
-        const frame = buffer.slice(0, sep);
-        buffer = buffer.slice(sep + 2);
-
-        const dataLine = frame
-          .split("\n")
-          .find((l) => l.startsWith("data:"));
-        if (!dataLine) continue;
-
-        const payload = dataLine.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-
-        let evt: Record<string, unknown>;
-        try {
-          evt = JSON.parse(payload);
-        } catch {
-          continue; // a frame we cannot read is not a reason to kill the answer
-        }
-
-        const type = evt.type;
-        if (type === "content_block_start") {
-          const index = Number(evt.index ?? 0);
-          const block = evt.content_block as
-            | { type?: string; id?: string; name?: string }
-            | undefined;
-          if (block?.type === "tool_use") {
-            open.set(index, {
-              type: "tool_use",
-              id: String(block.id ?? ""),
-              name: String(block.name ?? ""),
-              json: "",
-            });
-          } else if (block?.type === "text") {
-            open.set(index, { type: "text", text: "" });
-          }
-        } else if (type === "content_block_delta") {
-          const index = Number(evt.index ?? 0);
-          const delta = evt.delta as
-            | { type?: string; text?: string; partial_json?: string }
-            | undefined;
-
-          if (delta?.type === "text_delta" && delta.text) {
-            const block = open.get(index);
-            if (block?.type === "text") block.text += delta.text;
-            yield { type: "text", text: delta.text };
-          } else if (delta?.type === "input_json_delta") {
-            const block = open.get(index);
-            if (block?.type === "tool_use") block.json += delta.partial_json ?? "";
-          }
-        } else if (type === "content_block_stop") {
-          const index = Number(evt.index ?? 0);
-          const block = open.get(index);
-          open.delete(index);
-          if (!block) continue;
-
-          if (block.type === "text") {
-            if (block.text) assembled.push({ type: "text", text: block.text });
-          } else {
-            /*
-             * An empty `input` is what Anthropic sends for a no-argument tool,
-             * and `JSON.parse("")` throws. Unparseable arguments are not fatal
-             * either — the tool runner reports the failure back to the model
-             * as a tool_result, which it can recover from.
-             */
-            let input: unknown = {};
-            if (block.json.trim()) {
-              try {
-                input = JSON.parse(block.json);
-              } catch {
-                input = {};
-              }
-            }
-            assembled.push({ type: "tool_use", id: block.id, name: block.name, input });
-          }
-        } else if (type === "message_delta") {
-          const delta = evt.delta as { stop_reason?: string | null } | undefined;
-          yield {
-            type: "stop",
-            stopReason: delta?.stop_reason ?? null,
-            content: assembled,
-          };
-        } else if (type === "error") {
-          const err = evt.error as { message?: string } | undefined;
-          throw new AnthropicError(
-            502,
-            `anthropic stream error: ${err?.message ?? "unknown"}`,
-            describeFailure(502),
-          );
-        }
+    for await (const event of stream) {
+      if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+        yield { type: "text", text: event.delta.text };
       }
     }
-  } finally {
-    // An abandoned client must not leave the upstream connection open.
-    reader.cancel().catch(() => {});
+    finalMessage = await stream.finalMessage();
+  } catch (e) {
+    if (e instanceof Anthropic.APIError) {
+      const status = typeof e.status === "number" ? e.status : 502;
+      throw new AnthropicError(
+        status,
+        `anthropic ${status}: ${e.message.slice(0, 500)}`,
+        describeFailure(status, e.message),
+      );
+    }
+    throw e;
   }
+
+  yield {
+    type: "stop",
+    stopReason: finalMessage.stop_reason ?? null,
+    content: finalMessage.content,
+  };
 }

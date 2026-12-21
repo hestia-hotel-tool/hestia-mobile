@@ -17,10 +17,17 @@ import { fetch as streamingFetch } from 'expo/fetch';
 
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { getAssistantScreenContext } from '../screenContext';
+import { knownCards, type AssistantCard } from '../types';
 
-export interface AssistantMessage {
-  role: 'user' | 'assistant';
-  content: string;
+/** What `done` reports once the exchange is saved. Nulls when it was not (probe, or saving failed). */
+export interface AssistantDoneInfo {
+  stopReason: string | null;
+  /** Ask the next question with this to continue the same conversation. */
+  conversationId: string | null;
+  /** Set when this question started the conversation. */
+  title: string | null;
+  /** The saved answer, for 👍 / 👎. */
+  messageId: string | null;
 }
 
 /** Mirrors the function's SSE protocol; see `supabase/functions/assistant/index.ts`. */
@@ -34,18 +41,26 @@ export interface AssistantStreamHandlers {
    * answer came from live data rather than from the model's imagination.
    */
   onStatus?: (label: string) => void;
-  onDone: (stopReason: string | null) => void;
+  /** A report, checklist or buttons to show under the answer. */
+  onCard?: (card: AssistantCard) => void;
+  onDone: (info: AssistantDoneInfo) => void;
   onError: (message: string) => void;
 }
 
 export interface AskOptions {
-  messages: AssistantMessage[];
+  question: string;
+  /**
+   * Continue this saved conversation; the function loads its earlier turns.
+   * Omit to start a new one.
+   */
+  conversationId?: string | null;
   signal?: AbortSignal;
   /**
-   * Stream synthetic text from the function instead of calling Claude.
+   * Stream synthetic text and sample cards from the function instead of
+   * calling Claude. Nothing is saved.
    *
    * Used to tell "the assistant is down" apart from "the connection is broken"
-   * without spending anything, and to prove streaming works on a device.
+   * without spending anything, and to check the cards render on a device.
    */
   probe?: boolean;
 }
@@ -66,7 +81,7 @@ function functionUrl(): string {
  * rendering a half-written reply and needs to finish it, not catch something.
  */
 export async function askAssistant(
-  { messages, signal, probe }: AskOptions,
+  { question, conversationId, signal, probe }: AskOptions,
   handlers: AssistantStreamHandlers,
 ): Promise<void> {
   if (!isSupabaseConfigured) {
@@ -93,7 +108,8 @@ export async function askAssistant(
         accept: 'text/event-stream',
       },
       body: JSON.stringify({
-        messages,
+        question,
+        conversationId: conversationId ?? undefined,
         // The function renders "today" in this zone. A model answering a
         // 23:30 question in Zurich from UTC would name the wrong day.
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -163,6 +179,10 @@ export async function askAssistant(
           stopReason?: string | null;
           message?: string;
           label?: string;
+          card?: unknown;
+          conversationId?: string | null;
+          title?: string | null;
+          messageId?: string | null;
         };
         try {
           parsed = JSON.parse(payload);
@@ -174,9 +194,17 @@ export async function askAssistant(
           handlers.onDelta(parsed.text);
         } else if (event === 'status' && parsed.label) {
           handlers.onStatus?.(parsed.label);
+        } else if (event === 'card') {
+          const [card] = knownCards([parsed.card]);
+          if (card) handlers.onCard?.(card);
         } else if (event === 'done') {
           sawDone = true;
-          handlers.onDone(parsed.stopReason ?? null);
+          handlers.onDone({
+            stopReason: parsed.stopReason ?? null,
+            conversationId: parsed.conversationId ?? null,
+            title: parsed.title ?? null,
+            messageId: parsed.messageId ?? null,
+          });
         } else if (event === 'error') {
           sawDone = true;
           handlers.onError(parsed.message || 'The assistant could not answer that.');
