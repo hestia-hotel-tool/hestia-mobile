@@ -4,7 +4,7 @@ import { ConfigContext, ExpoConfig } from "expo/config";
 const EAS_PROJECT_ID = "1ac5a146-2c0d-497b-b6c6-ddebcaed2b38";
 const PROJECT_SLUG = "hestia";
 const OWNER = "wallace-mua-2";
-const VERSION = "1.5.0";
+const VERSION = "1.5.1";
 
 const APP_NAME = "Hestia";
 const BUNDLE_IDENTIFIER = "com.hestiahotels.app";
@@ -101,6 +101,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     owner: OWNER,
     updates: {
       url: `https://u.expo.dev/${EAS_PROJECT_ID}`,
+      // The channel the build takes updates from. EAS Build sets it by itself;
+      // an Xcode archive has none without this, and never gets `eas update`.
+      requestHeaders: { "expo-channel-name": appEnv },
     },
     runtimeVersion: {
       policy: "appVersion",
@@ -168,7 +171,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           imageWidth: 160,
           resizeMode: "contain",
           backgroundColor: "#EEF0F6",
-          dark: { backgroundColor: "#EEF0F6" },
+          // No dark variant: the app is light only (userInterfaceStyle), and a
+          // dark splash alongside it stops the splash screen working on iOS.
         },
       ],
       "expo-status-bar",

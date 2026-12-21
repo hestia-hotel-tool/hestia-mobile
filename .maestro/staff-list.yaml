@@ -1,0 +1,47 @@
+# The Staff tab lists people.
+#
+# Guards against the break of 2026-12-14: back-office migration 20261211090000
+# added a second link between users and roles, the app's `roles(name)` join
+# became ambiguous (PGRST201), and every staff list came back empty with no
+# error on screen. Run it after back-office migrations.
+#
+# Needs: the app installed on a booted simulator, signed in as someone who can
+# see the Staff tab (e.g. an Executive Housekeeper), and — for a development
+# build — Metro running so the app loads straight into Hestia.
+#
+#   maestro test .maestro/staff-list.yaml
+appId: com.hestiahotels.app
+---
+- launchApp
+- openLink: "hestia:///(tabs)/(staff)"
+
+# All Departments, the default: someone is listed, not "0 staff".
+- extendedWaitUntil:
+    visible: "All Departments"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "[1-9][0-9]* staff"
+    timeout: 20000
+- assertNotVisible: "Could not load staff"
+- assertNotVisible: "No Staff Yet"
+
+# Both shifts.
+- tapOn:
+    id: "staff-shift-am"
+- extendedWaitUntil:
+    visible: "[1-9][0-9]* staff"
+    timeout: 15000
+- tapOn:
+    id: "staff-shift-pm"
+- extendedWaitUntil:
+    visible: "[1-9][0-9]* staff"
+    timeout: 15000
+
+# One department on its own.
+- tapOn: "All Departments"
+- tapOn: "Housekeeping"
+- extendedWaitUntil:
+    visible: "[1-9][0-9]* staff"
+    timeout: 15000
+- assertNotVisible: "Nobody in this department"
+- assertNotVisible: "Could not load staff"

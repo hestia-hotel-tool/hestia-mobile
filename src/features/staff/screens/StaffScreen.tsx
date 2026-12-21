@@ -483,6 +483,7 @@ export default function StaffScreen() {
             ]}
             value={selectedTab}
             onChange={(tab) => selectTab(tab as StaffTab)}
+            testID="staff-shift"
           />
         </View>
 

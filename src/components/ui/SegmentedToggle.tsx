@@ -41,6 +41,8 @@ export type SegmentedToggleProps<T extends string> = {
   value: T;
   onChange: (value: T) => void;
   className?: string;
+  /** Prefix for each option's test id: `${testID}-${value}` (e2e flows in .maestro/). */
+  testID?: string;
 };
 
 /**
@@ -58,6 +60,7 @@ export function SegmentedToggle<T extends string>({
   value,
   onChange,
   className,
+  testID,
 }: SegmentedToggleProps<T>) {
   const activeIndex = options[1].value === value ? 1 : 0;
 
@@ -78,6 +81,7 @@ export function SegmentedToggle<T extends string>({
             <Pressable
               key={option.value}
               onPress={() => onChange(option.value)}
+              testID={testID ? `${testID}-${option.value}` : undefined}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
               accessibilityLabel={option.label}
