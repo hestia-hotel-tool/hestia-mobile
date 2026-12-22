@@ -14,8 +14,12 @@ const STALE_AFTER_BACKGROUND_MS = 30_000;
 let channelSeq = 0;
 
 export type RoomChange = {
-  /** `room_department_states`: a department's own round (engineering, migration 20261118100000). */
-  table: 'rooms' | 'room_assignments' | 'room_department_states';
+  /**
+   * `room_department_states`: a department's own round (engineering, migration 20261118100000).
+   * `reservations`: a stay booked, moved, changed, checked in or out — from the
+   * back office or a PMS webhook. Only for screens that ask (`reservations`).
+   */
+  table: 'rooms' | 'room_assignments' | 'room_department_states' | 'reservations';
   event: 'INSERT' | 'UPDATE' | 'DELETE';
   /** The row after the change, or before it for a delete. */
   row: Record<string, unknown>;
@@ -35,6 +39,12 @@ export type UseLiveRoomChangesOptions = {
    * Read through a ref — an inline function is fine.
    */
   isRelevant?: (change: RoomChange) => boolean;
+  /**
+   * Also listen to this hotel's reservations: guests, dates, ETA/ETD and
+   * check-in/out shown on the room. Off by default, so screens that only
+   * care about assignments don't reload for every booking.
+   */
+  reservations?: boolean;
 };
 
 /**
@@ -53,7 +63,7 @@ export type UseLiveRoomChangesOptions = {
  * (migration 20261005000600), filtered to this hotel, with RLS applied.
  */
 export function useLiveRoomChanges(onChange: () => void, options: UseLiveRoomChangesOptions = {}) {
-  const { enabled = true, isRelevant } = options;
+  const { enabled = true, isRelevant, reservations = false } = options;
   const hotelId = useAuthStore((s) => s.hotelId);
 
   const onChangeRef = useRef(onChange);
@@ -133,19 +143,22 @@ export function useLiveRoomChanges(onChange: () => void, options: UseLiveRoomCha
       };
 
     const filter = `hotel_id=eq.${hotelId}`;
-    const channel: RealtimeChannel = supabase
+    let channel: RealtimeChannel = supabase
       .channel(`live-rooms:${hotelId}:${(channelSeq += 1)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms', filter }, handle('rooms'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'room_assignments', filter }, handle('room_assignments'))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'room_department_states', filter }, handle('room_department_states'))
-      .subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'room_department_states', filter }, handle('room_department_states'));
+    // In the realtime publication since 20261015140000; the full old row (a
+    // stay moved out of a room) since 20261231090000.
+    if (reservations) channel = channel.on('postgres_changes', { event: '*', schema: 'public', table: 'reservations', filter }, handle('reservations'));
+    channel.subscribe();
 
     return () => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [enabled, hotelId, schedule]);
+  }, [enabled, hotelId, reservations, schedule]);
 }
 
 export default useLiveRoomChanges;

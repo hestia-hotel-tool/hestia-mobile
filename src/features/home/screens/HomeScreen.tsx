@@ -761,7 +761,10 @@ export default function HomeScreen() {
 
   // Live, as the Rooms list: a room's change patches its card in place, an
   // assignment change reloads quietly — the dashboard counts follow.
+  // A stay changing (the PMS, the back office) reloads quietly too: guests,
+  // ETA/ETD and front office status are on the cards.
   useLiveRoomChanges(() => void fetchRooms(effectiveShift, { force: true, silent: true }), {
+    reservations: true,
     isRelevant: (change) => {
       if (change.table === 'rooms' && change.event === 'UPDATE') {
         applyRoomRow(change.row);

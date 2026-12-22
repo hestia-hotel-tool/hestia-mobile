@@ -375,6 +375,8 @@ export default function AllRoomsScreen() {
       void fetchRooms(uiShift, { force: true, silent: true });
     },
     {
+      // Stays too: a booking from the PMS changes the room's guests and status.
+      reservations: true,
       isRelevant: (change) => {
         if (change.table === 'rooms' && change.event === 'UPDATE') {
           applyRoomRow(change.row);

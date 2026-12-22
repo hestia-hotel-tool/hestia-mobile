@@ -37,6 +37,7 @@ import { showStayoverWithLinenBadge } from '../utils/stayoverLinen';
 import { getDefaultTaskText } from '../utils/defaultTasks';
 import { usePermissions } from '@/domain/rbac/usePermissions';
 import { useLiveRoomChanges } from '@/hooks/useLiveRoomChanges';
+import { stayConcernsRoom } from '@/hooks/stayConcernsRoom';
 import { useRoomStatusAccess } from '../hooks/useRoomStatusAccess';
 import { askReason } from '../utils/askReason';
 import InspectionSection from '../components/roomDetail/InspectionSection';
@@ -763,8 +764,29 @@ export default function RoomDetailScreen() {
    * supervisor inspects it) — the header, status and panels follow at once.
    * The list's card is patched by the Rooms screen's own subscription.
    */
-  useLiveRoomChanges(() => {}, {
+  /*
+   * A stay in this room changed (the PMS, the back office): its guests, dates,
+   * ETA/ETD and front office status are read again; the rest stays as it is.
+   */
+  const refreshStays = useCallback(async () => {
+    if (!detailRoomId || !UUID_REGEX.test(detailRoomId)) return;
+    const full = await getRoomDetailsById(detailRoomId).catch(() => null);
+    if (!full) return;
+    const card = fullRoomDetailsToRoomCardData(full, shift as 'AM' | 'PM');
+    setLocalRoom((prev) => ({
+      ...prev,
+      frontOfficeStatus: card.frontOfficeStatus,
+      guests: card.guests,
+      reservationStatus: card.reservationStatus,
+      promisedTime: card.promisedTime,
+    }));
+    setFetchedRoomType(mapFrontOfficeToRoomType(full.reservations[0]?.front_office_status ?? 'Stayover', full.reservations.length));
+  }, [detailRoomId, shift]);
+
+  useLiveRoomChanges(() => void refreshStays(), {
+    reservations: true,
     isRelevant: (change) => {
+      if (stayConcernsRoom(change, room.id)) return true;
       if (change.table === 'rooms' && change.event === 'UPDATE' && change.row.id === room.id) {
         const applied = roomPatchFromRow(change.row);
         setLocalRoom((prev) => ({ ...prev, ...applied }));
